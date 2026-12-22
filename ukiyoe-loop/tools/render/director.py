@@ -17,6 +17,7 @@ OUT = ROOT / "work" / "film"
 FPS, B = 60, 28
 START = [0, 122, 243, 364, 485, 606, 727, 847, 967, 1087, 1207, 1327, 1447]  # 24コマ版での区間の始まり
 FADE = 24
+FADE_IN = {2: 62}      # 赤富士は、AI の絵の濃さが着地の直前に変わるので、その前に原画へ入れ替える
 T = 224 * B
 
 LIVE = {1: (0, 8), 2: (20, 28), 3: (40, 48), 4: (60, 72), 5: (76, 84), 6: (94, 104), 7: (116, 124), 8: (136, 144),
@@ -175,12 +176,13 @@ def main():
         into = k - 1 in MORPH                 # 変身で入ってくる場面か、切り替えで入ってくる場面か
         out = k in MORPH
         t0 = {5: 72, 6: 93.4, 9: 144, 12: 196, 1: -12}.get(k)
-        t0 = lo - FADE if t0 is None else t0 * B
+        fd = FADE_IN.get(k, FADE)
+        t0 = lo - fd if t0 is None else t0 * B
         s["t"] = (fr - t0) / FPS
-        ein = smooth(lo - FADE, lo + 34, fr) if into else smooth(94.3 * B, 97 * B, fr) if k == 6 else np.ones(len(fr))
+        ein = smooth(lo - fd, lo + 34, fr) if into else smooth(94.3 * B, 97 * B, fr) if k == 6 else np.ones(len(fr))
         eout = 1 - smooth(hi - 4, hi + 60, fr) if out else np.ones(len(fr))
         s["e"] = ein * eout
-        s["lt"] = (smooth(lo - FADE, lo + 40, fr) if into or k == 6 else np.ones(len(fr))) * (1 - smooth(hi - 24, hi + 20, fr) if out else 1)
+        s["lt"] = (smooth(lo - fd, lo + 40, fr) if into or k == 6 else np.ones(len(fr))) * (1 - smooth(hi - 24, hi + 20, fr) if out else 1)
         if k in MORPH:
             a, b = MORPH[k][0] * B, MORPH[k][1] * B
             m = (fr >= a) & (fr < b)
@@ -191,11 +193,11 @@ def main():
             a, b = MORPH[k - 1][0] * B, MORPH[k - 1][1] * B
             m = (fr >= a) & (fr < b)
             s["ai"][m] = paths[k - 1][fr[m] - a]
-            s["ws"][m] = smooth(b - FADE - 1, b - 1, fr[m])
+            s["ws"][m] = smooth(b - fd - 1, b - fd + FADE - 1, fr[m])
         st[k] = s
 
     e = lambda k: st[k]["e"]
-    push = lambda k: smooth(LIVE[k][0] * B - FADE, LIVE[k][1] * B + 40, fr)
+    push = lambda k: smooth(LIVE[k][0] * B - FADE_IN.get(k, FADE), LIVE[k][1] * B + 40, fr)
     # 1 大波:舞台の下からせり上がり、0拍目で前へ崩れ落ちる
     s = st[1]
     d = bt
@@ -207,7 +209,8 @@ def main():
     s["kf"] *= e(1)
     # 2 赤富士:雲が流れ、山はどっしりと
     s = st[2]
-    s["p0"] = -.17 * (1 - np.clip((fr - LIVE[2][0] * B + FADE) / ((LIVE[2][1] - LIVE[2][0]) * B + FADE + 40), 0, 1))
+    lo, hi = LIVE[2][0] * B - FADE_IN[2] + FADE, LIVE[2][1] * B          # 原画だけが映っている間に動き出し、AI の絵に渡す前に元へ戻る(稜線が二重にならない)
+    s["p0"] = -.17 * smooth(lo, lo + 70, fr) * (1 - np.clip((fr - lo) / (hi - lo), 0, 1)) ** 1.4
     s["kf"] = .055 * push(2) * e(2)
     s = st[3]
     s["p0"] = bt - 43.0

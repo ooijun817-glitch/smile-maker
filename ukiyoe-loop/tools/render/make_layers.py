@@ -115,39 +115,148 @@ def rowcopy(a, hole, shifts):
     return out, left
 
 
-def stitch(a, b, hole, shift, wide=190):
-    """描き足した空との境目を、雲と雲・青と青が重なる所へ動かす(いちばん差の小さい道をたどる)"""
-    n = int(shift * W)
-    for flip in (False, True):
-        big = drop(hole, 400000)                                     # 山のぶんだけ
-        for y0 in [np.flatnonzero(big.any(1))[0]]:
-            rows = [y for y in range(y0, H) if big[y].any()]
-            if flip:
-                rows = [y for y in rows if not big[y, -1]]
-            else:
-                rows = [y for y in rows if big[y].argmax() > wide + 10]
-            e = np.array([(W - 1 - big[y, ::-1].argmax()) if flip else big[y].argmax() for y in rows])
-            sg = 1 if flip else -1
-            cost = np.full((len(rows), wide), 1e9, np.float32)
-            for i, y in enumerate(rows):
-                x = e[i] + sg * (np.arange(wide) + 2)
-                q = x + n
-                ok = (x < W) & (q >= 0) & ~hole[y, np.clip(q, 0, W - 1)] & ~hole[y, np.clip(x, 0, W - 1)]
-                d = np.abs(a[y, np.clip(x, 0, W - 1)].astype(int) - a[y, np.clip(q, 0, W - 1)].astype(int)).sum(1)
-                cost[i] = np.where(ok, d + .02 * np.arange(wide), 4000)
-            acc, back = cost.copy(), np.zeros(cost.shape, np.int32)
-            for i in range(1, len(rows)):
-                c = np.stack([np.pad(acc[i - 1], (3, 3), constant_values=1e9)[3 + j:wide + 3 + j] + abs(j) * 4 for j in range(-3, 4)])
-                back[i] = c.argmin(0) - 3
-                acc[i] += c.min(0)
-            j = int(acc[-1].argmin())
-            for i in range(len(rows) - 1, -1, -1):
-                y = rows[i]
-                x = e[i] + sg * (np.arange(j + 3))
-                x = x[(x >= 0) & (x < W) & (x + n >= 0)]
-                b[y, x] = a[y, x + n]
-                j = int(np.clip(j + back[i, j], 0, wide - 1))
-    return b
+def blur(a, r):
+    """小数のままぼかす(箱でならすのを3回)"""
+    n = max(1, round(r * .98))
+    o = np.asarray(a, np.float64)
+    for ax in (0, 1):
+        for _ in range(3):
+            pad = [(n + 1, n) if i == ax else (0, 0) for i in range(o.ndim)]
+            c = np.cumsum(np.pad(o, pad, "edge"), ax)
+            k = o.shape[ax]
+            o = (np.take(c, np.arange(2 * n + 1, 2 * n + 1 + k), ax) - np.take(c, np.arange(0, k), ax)) / (2 * n + 1)
+    return o.astype(np.float32)
+
+
+def redsky(a, f, hole):
+    """赤富士の、山で隠れた空を描き足す。青の地を広げ、切れた雲は先まで筆を足し、すき間に同じ高さの雲を写す"""
+    r = np.random.default_rng(36)
+    A = a.astype(np.float32)
+    R, B = A[..., 0], A[..., 2]
+    big = drop(hole, 400000)
+    for y in range(H):                                                # 山の中は、すべて穴にする
+        x = np.flatnonzero(big[y])
+        if len(x):
+            big[y, x[0]:x[-1] + 1] = True
+    mount = grow(big, 6)                                             # 稜線の墨の線も残さない
+    sign = poly([(.019, .045), (.126, .045), (.126, .365), (.019, .365)])     # 題字の札と署名の裏
+    big = mount | sign
+    cloud = (R - B > 6) & (R > 150) & ~big
+    lum = A @ np.array([.3, .59, .11], np.float32)
+    for y in range(int(.165 * H)):                                    # 上のほうの、青くかすんだ雲
+        q = lum[y, ~big[y]]
+        lo, hi = np.percentile(q, 30), np.percentile(q, 99)
+        cloud[y] = (lum[y] > lo + .5 * (hi - lo)) & ~big[y] & (hi - lo > 26)
+    cloud = drop(cloud, 60)
+    near = grow(cloud, 5) | grow(hole, 3)
+    base = pushpull(a, near | big).astype(np.float32)                                     # 雲も山もない、青だけの空
+    base = blur(base, 14)
+    x0, y0, w, h = int(.712 * W), int(.080 * H), int(.165 * W), int(.075 * H)      # 山頂の上の、雲のない青
+    t = A[y0:y0 + h, x0:x0 + w]
+    t = np.clip(t - blur(t, 9), -16, 16)
+    t = np.concatenate([t, t[:, ::-1]], 1)
+    t = np.concatenate([t, t[::-1]], 0)
+    tex = np.tile(t, (H // t.shape[0] + 1, W // t.shape[1] + 1, 1))[:H, :W]
+    out = np.where(big[..., None], base + tex, A)
+    # 雲の色:その高さの雲の色
+    rows = np.zeros((H, 3), np.float32)
+    ok = np.zeros(H, bool)
+    for y in range(H):
+        q = cloud[y] & ((R[y] > 185) | (y < .165 * H))
+        if q.sum() > 40:
+            rows[y], ok[y] = np.median(A[y][q], 0), True
+    yy = np.arange(H)
+    rows = np.stack([np.interp(yy, yy[ok], rows[ok, i]) for i in range(3)], 1)
+    rows = np.stack([np.convolve(np.pad(rows[:, i], 20, "edge"), np.ones(41) / 41, "valid") for i in range(3)], 1)
+    # 下のほうは、もう雲ではなく、一面のかすみ
+    frac = np.array([cloud[y, ~big[y]].mean() if (~big[y]).any() else 1. for y in range(H)])
+    frac = np.maximum.accumulate(np.convolve(np.pad(frac, 30, "edge"), np.ones(61) / 61, "valid") * (yy > .5 * H))
+    fog = np.clip((frac - .72) / .2, 0, 1)[:, None, None]
+    out = np.where(big[..., None], out + (rows[:, None] + tex * .55 - out) * fog, out)
+    ss = 2
+    art = Image.new("L", (W * ss, H * ss), 0)
+    d = ImageDraw.Draw(art)
+
+    def edge(p, q, bump, n=None):
+        """p から q へ、雲のもこもこした縁"""
+        m = max(6, int(np.hypot(q[0] - p[0], q[1] - p[1]) / 7)) if n is None else n
+        u = np.linspace(0, 1, m)
+        nz = np.convolve(r.standard_normal(m + 4), np.ones(5) / 5, "valid") * bump * np.sin(np.pi * u) ** .5
+        return [(p[0] + (q[0] - p[0]) * v, p[1] + (q[1] - p[1]) * v ** 3.2 + k) for v, k in zip(u, nz)]
+    for part, sg in ((mount, 1), (mount, -1), (sign, 1), (sign, -1)):      # 左の縁は右へ、右の縁は左へ描き足す
+        ys = [y for y in range(H) if part[y].any() and (sg > 0 or not part[y, -1])]
+        e = {y: (int(part[y].argmax()) if sg > 0 else W - 1 - int(part[y, ::-1].argmax())) for y in ys}
+        ys = [y for y in ys if (e[y] > 30 if sg > 0 else e[y] < W - 30)]
+        run = []
+        for y in ys + [10 ** 6]:
+            hit = y < H and cloud[y, np.clip(e[y] - sg * np.arange(3, 11), 0, W - 1)].mean() > .5
+            if hit:
+                run.append(y)
+                continue
+            if len(run) > 3:
+                yt, yb = run[0], run[-1]
+                h = yb - yt
+                n = int(np.clip(h * r.uniform(3.0, 8.0), 50, 430))
+                tip = (max(e[yt] * sg, e[yb] * sg) * sg + sg * n, yt + h * r.uniform(.35, .7))
+                top = edge((e[yt] - sg * 8, yt), tip, 6)
+                bot = edge((e[yb] - sg * 8, yb), tip, 3.5)[::-1]
+                d.polygon([(x * ss, v * ss) for x, v in top + bot], fill=255)
+            run = []
+    ext = np.asarray(art.resize((W, H), Image.BOX)).astype(np.float32) / 255
+    done = (ext > .3) | cloud
+    # すき間に、同じ高さの、切れていない雲を写す
+    lab = cloud & ~grow(hole, 6)
+    small = np.asarray(im(lab)) > 0
+    seen = np.zeros_like(lab)
+    pieces = []
+    for y in range(int(.17 * H), int(.72 * H), 9):
+        for x in range(8, W - 8, 14):
+            if not small[y, x] or seen[y, x]:
+                continue
+            st, pts = [(y, x)], []
+            seen[y, x] = True
+            while st:
+                cy, cx = st.pop()
+                pts.append((cy, cx))
+                for vy, vx in ((cy + 1, cx), (cy - 1, cx), (cy, cx + 1), (cy, cx - 1)):
+                    if 0 <= vy < H and 0 <= vx < W and small[vy, vx] and not seen[vy, vx]:
+                        seen[vy, vx] = True
+                        st.append((vy, vx))
+            pts = np.array(pts)
+            (py0, px0), (py1, px1) = pts.min(0), pts.max(0)
+            if not st and len(pts) > 1500 and px0 > 4 and px1 < W - 4 and px1 - px0 < 900 and not grow(hole, 9)[pts[:, 0], pts[:, 1]].any():
+                pieces.append((pts, py0, px0, py1, px1))
+    r.shuffle(pieces)
+    put = np.zeros((H, W), np.float32)
+    cnt = 0
+    for turn in range(40):
+        for pts, py0, px0, py1, px1 in pieces:
+            dx = int(r.integers(0, W)) - px0
+            dy = int(r.integers(-150, 151))
+            q = pts + [dy, dx]
+            if q[:, 1].min() < 0 or q[:, 1].max() >= W or not big[q[:, 0], q[:, 1]].all():
+                continue
+            box = done[max(0, py0 + dy - 13):py1 + dy + 14, max(0, px0 + dx - 26):px1 + dx + 27]
+            if box.any() and (grow_box(done, q) or box.mean() > .5):
+                continue
+            put[q[:, 0], q[:, 1]] = 1
+            done[q[:, 0], q[:, 1]] = True
+            cnt += 1
+    print("  写した雲", cnt, "/ 種類", len(pieces))
+    put = np.asarray(Image.fromarray((put * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.9))).astype(np.float32) / 255
+    al = np.maximum(ext, put) * big
+    ink = np.clip(np.asarray(Image.fromarray((al * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(3))).astype(np.float32) / 255 - al, 0, 1) * big
+    out = out * (1 - .22 * ink[..., None])                             # 版の縁に、ほんの少し青がたまる
+    out = out + (rows[:, None] + tex * .55 - out) * al[..., None]
+    return np.where(big[..., None], out, A), big
+
+
+def grow_box(m, q, ry=11, rx=22):
+    """写す場所のまわりに、もう雲があるか"""
+    for oy, ox in ((0, 0), (ry, 0), (-ry, 0), (0, rx), (0, -rx), (ry, rx), (-ry, -rx), (ry, -rx), (-ry, rx)):
+        if m[np.clip(q[:, 0] + oy, 0, H - 1), np.clip(q[:, 1] + ox, 0, W - 1)].any():
+            return True
+    return False
 
 
 def layer(k):
@@ -195,14 +304,19 @@ def layer(k):
         k2 = 21
         med = np.array([np.median(ry[max(0, x - k2):x + k2 + 1]) for x in range(W)])
         med = np.convolve(np.pad(med, 6, "edge"), np.ones(13) / 13, "valid")
+        # 左の肩は、雪の外がわに墨の線がある。その線までが山
+        lx, ly = zip(*[(1350 + x / 2, 300 + y / 2) for x, y in ((486, 830), (520, 802), (575, 745), (610, 718), (655, 660), (690, 636), (730, 588), (770, 551), (820, 518), (850, 482), (884, 450))])
+        cx = np.arange(int(lx[0]), int(lx[-1]))
+        med[cx] = np.minimum(med[cx], np.interp(cx, lx, ly) - 4)
         f = yy >= med + 2
         f = drop(close(f, 3), 60000)
         t = poly([(.032, .064), (.066, .064), (.066, .294), (.032, .294)]) | (poly([(.092, .17), (.118, .17), (.118, .34), (.092, .34)]) & (L < 52))
         f = f | t
         hole = grow(f, 20) | poly([(.027, .05), (.071, .05), (.071, .31), (.027, .31)], [(.086, .15), (.124, .15), (.124, .36), (.086, .36)], [(0, .75), (.05, .75), (.05, .82), (0, .82)])
         b, left = rowcopy(a, hole, [-.40, -.30, -.6, .30, -.45, .12, -.12, .45, .6, -.75, .75])
-        b = stitch(a, b, hole, -.40)
         b = np.where(left[..., None], pushpull(b, left), b)
+        sky, big = redsky(a, f, hole)
+        b = np.where(big[..., None], sky, b)
         return f, b, None
     if k == 4:
         ok = (abs(R - G) < 22) & (abs(G - B) < 20) & (L > 88) & (L < 172)

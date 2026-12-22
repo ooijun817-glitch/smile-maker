@@ -108,8 +108,8 @@ def encode():
     def one(k):
         lst, o = FILM / f"e{k}.txt", FILM / f"e{k}.mp4"
         lst.write_text("".join(f"file '{p}'\n" for p in ps[k * 14:k * 14 + 14]))
-        sh(f"ffmpeg -v error -y -f concat -safe 0 -i {lst} -an -c:v libx265 -preset fast -crf 19 -tag:v hvc1 -pix_fmt yuv420p "
-           f"-x265-params log-level=error:aq-mode=3:vbv-maxrate=45000:vbv-bufsize=60000:keyint=112:open-gop=0:colorprim=bt709:transfer=bt709:colormatrix=bt709 "
+        sh(f"ffmpeg -v error -y -f concat -safe 0 -i {lst} -an -c:v libx265 -preset fast -crf 22 -tag:v hvc1 -pix_fmt yuv420p "
+           f"-x265-params log-level=error:aq-mode=3:vbv-maxrate=36000:vbv-bufsize=36000:keyint=112:open-gop=0:colorprim=bt709:transfer=bt709:colormatrix=bt709 "
            f"-color_primaries bt709 -color_trc bt709 -colorspace bt709 -video_track_timescale 15360 -fps_mode passthrough {o}")
         return o
     with ThreadPoolExecutor(4) as ex:
