@@ -28,6 +28,7 @@ final class PlayerUIView: UIView {
     private var music: AVAudioPlayer?
     private var loopObservation: NSKeyValueObservation?
     private var activeObserver: NSObjectProtocol?
+    private var startNumber = 0
 
     init(videoURL: URL?, musicURL: URL?) {
         super.init(frame: .zero)
@@ -45,7 +46,7 @@ final class PlayerUIView: UIView {
         // 圧縮した音声と違って先頭に無音が入らないので、つなぎ目で途切れない。
         if let musicURL, let audio = try? AVAudioPlayer(contentsOf: musicURL) {
             audio.numberOfLoops = -1
-            audio.volume = 0.8
+            audio.volume = 1.0
             audio.prepareToPlay()
             music = audio
         }
@@ -67,24 +68,41 @@ final class PlayerUIView: UIView {
         }
     }
 
-    /// 絵と音楽を、同時に最初から流す。
+    /// 絵を最初から流し、絵が動き出した瞬間に音楽を合わせて鳴らす。
+    /// 稲妻や版の一打と音がそろうように、絵が本当に動き出すまで音は待たせる。
     private func startTogether() {
+        startNumber += 1
+        let number = startNumber
+        music?.pause()
         player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
-        music?.currentTime = 0
         player.play()
-        music?.play()
+        startMusicWhenMoving(number: number)
     }
 
-    /// 音楽が絵から 0.15 秒以上ずれていたら、絵の位置に合わせ直す。
+    private func startMusicWhenMoving(number: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            // 待っているあいだに最初から流し直していたら、古いほうは何もしない
+            guard let self, number == self.startNumber, let music = self.music else { return }
+            let video = self.player.currentTime().seconds
+            if self.player.timeControlStatus == .playing, video.isFinite, video > 0.03 {
+                music.currentTime = video
+                music.play()
+            } else {
+                self.startMusicWhenMoving(number: number)
+            }
+        }
+    }
+
+    /// 音楽が絵から 0.05 秒以上ずれていたら、絵の位置に合わせ直す。
     private func resyncMusic() {
-        guard let music else { return }
+        guard let music, music.isPlaying else { return }
         let video = player.currentTime().seconds
         guard video.isFinite else { return }
         var diff = music.currentTime - video
         // 片方だけ先に1周して巻き戻った直後は、1周の長さぶん離れて見えるので補正する
         let length = music.duration
         if diff > length / 2 { diff -= length } else if diff < -length / 2 { diff += length }
-        if abs(diff) > 0.15 {
+        if abs(diff) > 0.05 {
             music.currentTime = max(0, video)
         }
     }

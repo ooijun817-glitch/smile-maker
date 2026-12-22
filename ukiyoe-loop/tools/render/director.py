@@ -1,12 +1,11 @@
-"""全編の演出表を作る。1行=1コマ(1秒60コマ)。描画は film.c が行う。
+"""全編の演出表を作る。1行=1コマ(1秒60コマ)。描画は stage.c が行う。
 
-    python3 tools/render/director.py            # work/film/score.txt と scenes.json を作る
+    python3 tools/render/director.py     # work/film/score.f32 と scenes.json を作る
 
 考え方:
-- 場面が原画に着いたら、同じ構図の高精細な原画に切り替え、数秒「生きた絵」として見せる(LIVE)
-- 次の絵への変身は、AI で作った動画を使う(MORPH)。速さは出入りでゆるめる
-- カメラは全編で1台。原画の上も変身の間も、同じカメラが止まらずに動き続ける
-- ずらし(波・雲・柳など)は原画と AI の両方に同じだけかけるので、切り替わりが重ならない
+- 1拍=28コマ(約128.6拍/分)。場面の始まり、見得、稲妻、版の一打、扉は、すべて拍の上に置く
+- 1周=224拍(56小節)=6272コマ=104.53秒。0拍目は、大波が崩れ落ちる一撃
+- カメラは「流れるように動く」と「拍で決まる」を使い分ける(snap)
 """
 import json
 from pathlib import Path
@@ -15,33 +14,43 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "work" / "film"
-FPS = 60
-START = [0, 122, 243, 364, 485, 606, 727, 847, 967, 1087, 1207, 1327]  # 24コマ版での区間の始まり
-FADE = 28  # 原画と AI を入れ替えるコマ数
+FPS, B = 60, 28
+START = [0, 122, 243, 364, 485, 606, 727, 847, 967, 1087, 1207, 1327, 1447]  # 24コマ版での区間の始まり
+FADE = 24
+T = 224 * B
 
-# 原画を見せる秒数
-LIVE = {1: 3.6, 2: 2.6, 3: 2.4, 4: 3.0, 5: 1.6, 6: 2.8, 7: 2.8, 8: 3.0, 9: 2.6, 10: 3.2, 11: 2.6, 12: 2.8}
-END = START[1:] + [1447]
-# 変身に使う範囲。ふつうは区間の最初から最後まで(どちらも原画と同じ絵なので、入れ替えても二重に写らない)。
-# 大はし(縦長)の前後だけは、雨の筋で入れ替えるので途中から・途中まで使う(区間の中のコマ)
-CUT_END = {9: 78}
-CUT_START = {10: 8}
-# 薄い重なりで場面が替わる弱い所は、足早に通りすぎる (始まり, 終わり, 速さ)
-HURRY = {5: (40, 60, 1.5), 8: (48, 62, 1.5), 11: (40, 54, 1.7), 12: (36, 50, 1.7)}
-# カメラ (横, 縦, 寄り, 傾き)。原画の始まりと終わり
-CAM = {1: [(.50, .50, 1.035, 0), (.445, .455, 1.17, -.006)], 2: [(.50, .50, 1.03, 0), (.55, .465, 1.14, .004)],
-       3: [(.50, .50, 1.25, 0), (.53, .455, 1.46, .030)], 4: [(.50, .60, 2.34, 0), (.521, .375, 2.64, -.004)],
-       5: [(.50, .46, 1.50, 0), (.51, .43, 1.70, 0)], 6: [(.50, .50, 1.03, 0), (.43, .45, 1.17, .004)],
-       7: [(.50, .50, 1.03, 0), (.565, .45, 1.18, 0)], 8: [(.50, .50, 1.03, 0), (.46, .53, 1.16, 0)],
-       9: [(.50, .51, 1.03, 0), (.50, .435, 1.18, 0)], 10: [(.50, .50, 1.10, 0), (.50, .50, 1.04, 0)],
-       11: [(.50, .50, 1.03, 0), (.43, .47, 1.17, -.004)], 12: [(.50, .50, 1.03, 0), (.56, .46, 1.17, 0)]}
-# 変身の途中のカメラ(区間の中のコマ: 位置)
-CAM_MID = {1: {40: (.5, .5, 1.03, 0)}, 2: {36: (.5, .5, 1.08, 0), 60: (.5, .5, 1.25, 0)}, 3: {36: (.5, .5, 1.04, 0), 68: (.5, .5, 1.04, 0), 86: (.52, .46, 1.75, 0)},
-           4: {48: (.50, .42, 2.34, 0), 78: (.5, .47, 1.75, 0)}, 5: {30: (.5, .5, 1.08, 0), 70: (.5, .5, 1.03, 0)}, 6: {50: (.5, .5, 1.04, 0)},
-           7: {64: (.5, .5, 1.05, 0)}, 8: {55: (.5, .5, 1.05, 0)}, 9: {40: (.5, .5, 1.04, 0)}, 10: {60: (.5, .5, 1.03, 0)},
-           11: {50: (.5, .5, 1.04, 0)}, 12: {50: (.5, .5, 1.05, 0)}}
-# 大はし(縦長の絵)だけは、原画の上を別のカメラで、空の雨から橋へ見下ろしていく
-SCAN10 = [(.50, .255, 2.30, 0), (.50, .70, 2.34, 0)]
+LIVE = {1: (0, 8), 2: (20, 28), 3: (40, 48), 4: (60, 72), 5: (76, 84), 6: (94, 104), 7: (116, 124), 8: (136, 144),
+        9: (148, 160), 10: (168, 180), 11: (188, 195), 12: (200, 212)}
+MORPH = {1: (8, 20), 2: (28, 40), 3: (48, 60), 6: (104, 116), 7: (124, 136), 9: (160, 168), 10: (180, 188)}
+# 変身の山場を、拍に合わせる (区間のコマ, 拍)
+CUE = {1: (44, 12), 2: (60, 33), 3: (73, 56), 6: (56, 110), 7: (56, 130), 9: (38, 164), 10: (50, 184)}
+FX = {1: (72, 76), 2: (84, 94.4), 3: (144, 148), 4: (195, 200), 5: (212, 224)}   # 筆・摺り・木戸・稲妻・波の舞台
+FXS = {1: (4, 5), 2: (5, 6), 3: (8, 9), 4: (11, 12), 5: (12, 1)}
+CUT_END, CUT_START = {9: 78}, {10: 8}
+
+SC = ["k", "ai", "ws", "cx", "cy", "z", "rl", "t", "e", "lt", "kf", "kn", "fdx", "fdy", "frt", "fsc", "p0", "p1", "p2", "p3", "sx", "sy", "sz"]
+GL = ["fx", "n", "gt", "rain", "rsl", "snow", "wind", "spray", "gold", "flash", "blur"]
+
+# カメラ 拍: (横, 縦, 寄り, 傾き)。1つのまとまりの中では切れ目なく動く
+CAM = {
+    "A": ((-12, 76), {-12: (.5, .5, 1.04, 0), -3: (.5, .5, 1.03, 0), 0: (.5, .5, 1.06, 0), 8: (.425, .43, 1.24, -.012), 12: (.5, .5, 1.10, 0), 16: (.5, .5, 1.05, 0), 20: (.5, .5, 1.05, 0),
+                      28: (.60, .42, 1.26, .010), 33: (.60, .42, 1.30, .012), 37: (.5, .5, 1.27, 0), 40: (.5, .5, 1.27, 0), 42: (.58, .40, 1.40, .01), 48: (.545, .43, 1.50, .035), 51: (.51, .47, 1.12, .01), 54: (.5, .5, 1.03, 0), 55.9: (.5, .5, 1.05, 0), 57.2: (.5, .485, 1.50, 0),
+                      58.6: (.50, .475, 2.05, 0), 60: (.50, .47, 2.34, 0), 63.5: (.525, .455, 2.38, 0), 76: (.530, .450, 2.50, 0)}),
+    "B": ((72, 88), {72: (.5, .47, 1.42, 0), 76: (.5, .47, 1.12, -.02), 80: (.5, .47, 1.17, .012), 84: (.5, .455, 1.36, .02), 88: (.5, .45, 1.40, .02)}),
+    "C": ((93, 148), {93: (.5, .5, 1.0, 0), 94.6: (.5, .5, 1.0, 0), 104: (.44, .44, 1.26, .008), 110: (.5, .5, 1.07, 0), 116: (.5, .5, 1.04, 0), 124: (.565, .49, 1.22, 0), 130: (.5, .5, 1.07, 0),
+                       136: (.5, .5, 1.04, 0), 144: (.44, .54, 1.26, 0), 148: (.43, .55, 1.31, 0)}),
+    "D": ((144, 200), {144: (.515, .44, 1.10, 0), 148: (.515, .44, 1.12, 0), 160: (.515, .375, 1.46, 0), 164: (.5, .5, 1.07, 0), 168: (.5, .5, 1.10, 0), 180: (.5, .5, 1.05, 0), 184: (.5, .5, 1.04, 0),
+                        188: (.5, .5, 1.05, 0), 195: (.41, .45, 1.27, -.012), 200: (.40, .45, 1.33, -.015)}),
+    "E": ((195, 224), {195: (.60, .34, 1.62, 0), 196: (.60, .34, 1.60, 0), 200: (.5, .5, 1.05, 0), 212: (.565, .43, 1.20, .006), 224: (.565, .43, 1.20, .006)}),
+}
+RUN = {1: "A", 2: "A", 3: "A", 4: "A", 5: "B", 6: "C", 7: "C", 8: "C", 9: "D", 10: "D", 11: "D", 12: "E"}
+# 拍で決まる動き (拍, 横, 縦, 寄りの倍率, 傾き, 決まるまでのコマ)。見得は「バーッ・タ・リ」と3段で寄る
+SNAP = {"A": [(64, .012, -.040, 1.15, -.018, 9), (66, .014, -.030, 1.15, .030, 9), (68, .016, -.012, 1.17, -.034, 9)],
+        "E": [(204, .03, .05, 1.10, 0, 10)]}
+# 一打ごとの、かすかな寄り (拍, 強さ)
+KICK = [(0, .045), (12, .03), (14, .015), (20, .018), (24, .012), (33, .03), (40, .02), (42, .03), (44, .012), (56, .03), (60, .02), (77, .02), (80, .02), (82, .035), (96, .02), (100, .02), (104, .015), (116, .014), (148, .02), (152, .014), (156, .014),
+        (164, .02), (168, .03), (172, .014), (176, .014), (184, .015), (188, .025), (190, .014), (192, .014), (200, .05), (204, .02), (208, .035)]
+SCAN10 = [(.50, .245, 2.30), (.50, .70, 2.36)]
 
 
 def smooth(a, b, x):
@@ -49,8 +58,11 @@ def smooth(a, b, x):
     return x * x * (3 - 2 * x)
 
 
+def outx(x):
+    return 1 - (1 - np.clip(x, 0, 1)) ** 4
+
+
 def pchip(xs, ys, x):
-    """行き過ぎない、なめらかな曲線。"""
     xs, ys = np.array(xs, float), np.array(ys, float)
     h, d = np.diff(xs), np.diff(ys) / np.diff(xs)
     m = np.zeros(len(xs))
@@ -58,176 +70,240 @@ def pchip(xs, ys, x):
         if d[i - 1] * d[i] > 0:
             w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
             m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    x = np.clip(x, xs[0], xs[-1])
     i = np.clip(np.searchsorted(xs, x, "right") - 1, 0, len(h) - 1)
     t = (x - xs[i]) / h[i]
     return ((1 + 2 * t) * (1 - t) ** 2 * ys[i] + t * (1 - t) ** 2 * h[i] * m[i] + t * t * (3 - 2 * t) * ys[i + 1] + t * t * (t - 1) * h[i] * m[i + 1])
 
 
 def ai_index(k, f):
-    """区間 k の f コマ目が、60コマ版の何番目か。"""
     return 2.5 * (START[k - 1] + f - (0 if k == 1 else 1))
 
 
-def morph_path(k, motion):
-    """変身の間、出力の1コマごとに AI の何番目を映すか。
-
-    両端は時間をほぼ止めて原画と入れ替え、動きの少ない所は早送り、激しすぎる所は少しゆるめる。
-    """
-    f0 = CUT_START.get(k)
+def morph(k, motion):
+    """変身の1コマごとに AI の何番目を映すか。両端はほぼ止めて原画と入れ替え、山場を拍に合わせる。"""
+    n = (MORPH[k][1] - MORPH[k][0]) * B
+    f0, f1 = CUT_START.get(k), CUT_END.get(k)
     a = 2.5 * (START[k - 1] if f0 is None else START[k - 1] + f0 - 1)
-    f1 = CUT_END.get(k)
-    b = 2.5 * (END[k - 1] - 1 if f1 is None else START[k - 1] + f1 - 1)
+    b = 2.5 * (START[k] - 1 if f1 is None else START[k - 1] + f1 - 1)
     q = np.arange(a, b + 1e-6, .25)
     m = np.interp(q / 2.5, np.arange(len(motion)), motion)
-    sp = np.interp(m, [.4, 1.4, 12, 25], [2.4, 1.0, 1.0, .78])
-    if k in HURRY:
-        x0, x1, v = HURRY[k]
-        x0, x1 = ai_index(k, x0), ai_index(k, x1)
-        sp *= 1 + (v - 1) * smooth(x0 - 8, x0 + 4, q) * (1 - smooth(x1 - 4, x1 + 8, q))
+    sp = np.interp(m, [.4, 1.4, 12, 25], [2.4, 1.0, 1.0, .78])      # 静かな所は早送り、激しい所は少しゆるめる
     ker = np.exp(-(np.arange(-60, 61) / 26.0) ** 2)
     sp = np.convolve(np.pad(sp, 60, "edge"), ker / ker.sum(), "valid")
-    mid = (a + b) / 2
+    cost = np.concatenate([[0], np.cumsum(.25 / sp[:-1])])            # その絵までにかかる時間
+    fc, bc = CUE[k]
+    qc = ai_index(k, fc)
+    nc = (bc - MORPH[k][0]) * B
+    cc = float(np.interp(qc, q, cost))
+    r = np.arange(n + 1)
+    h0, h1 = (10 if f0 is None else 0), (10 if f1 is None else 0)     # 両端で止まっているコマ
+    x = np.zeros(n + 1)
 
-    def half(start, step, hold):
-        """端から真ん中へ向かって進める。hold コマの間はほとんど止めておく。"""
-        out, x, n = [], start, 0
-        while (x - mid) * step < 0:
-            out.append(x)
-            g = .03 + .97 * float(smooth(hold - 6, hold + 24, n)) if hold else .5 + .5 * float(smooth(0, 24, n))
-            x += step * g * float(np.interp(x, q, sp))
-            n += 1
-        return out
+    def ease(u, s0, s1):                                             # 端で止まり、まん中は速さ1で通る
+        return u
+    lead = np.clip((r[:nc + 1] - h0) / (nc - h0), 0, 1)
+    lead = lead ** (1.55 if f0 is None else 1.0)
+    tail = np.clip((r[nc:] - nc) / (n - nc - h1), 0, 1)
+    tail = 1 - (1 - tail) ** (1.55 if f1 is None else 1.0)
+    x[:nc + 1] = lead * cc
+    x[nc:] = cc + tail * (cost[-1] - cc)
+    # 山場の前後で速さが急に変わらないように、なめらかにする
+    ker = np.exp(-(np.arange(-24, 25) / 10.0) ** 2)
+    pad = np.concatenate([2 * x[0] - x[24:0:-1], x, 2 * x[-1] - x[-2:-26:-1]])
+    x = np.convolve(pad, ker / ker.sum(), "valid")
+    x = np.maximum.accumulate(np.clip(x, 0, cost[-1]))
+    return np.interp(x, cost, q)[:n]
 
-    head = half(a, 1, FADE if f0 is None else 0)
-    tail = half(b, -1, FADE if f1 is None else 0)[::-1]
-    return np.array(head + tail)
+
+def spring(t, f, d):
+    return np.where(t < 0, 0, np.exp(-d * np.maximum(t, 0)) * np.sin(2 * np.pi * f * np.maximum(t, 0)))
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     tl = np.load(ROOT / "work" / "smooth" / "tl.npy").astype(np.float32)
     motion = np.abs(np.diff(tl, axis=0)).mean((1, 2))
-    # カクつきを均した速さにする(止まりコマと動きコマの平均)
     motion = np.convolve(np.pad(motion, (6, 6 + 1447 - len(motion)), "edge"), np.ones(13) / 13, "valid")
-    # まず並べる。L1 のまんなかから始め、L1 のまんなかで終わる(くり返しの継ぎ目を原画の上に置く)
-    pos, items = 0, []
-    for k in list(range(1, 13)) + [1]:
-        n = round(LIVE[k] * FPS)
-        items.append(("L", k, pos, pos + n))
-        pos += n
-        if len(items) == 25:
-            break
-        idx = morph_path(k, motion)
-        m = len(idx)
-        items.append(("M", k, pos, pos + m, idx))
-        pos += m
-    half = round(LIVE[1] * FPS) // 2
-    total = items[-1][2] - 0
-    T = total  # 1周のコマ数(L1 の始まりから次の L1 の始まりまで)
-    N = pos
-    # カメラの節目
-    kx, kc = [], []
-    for it in items:
-        if it[0] == "L":
-            kx += [it[2], it[3]]
-            kc += CAM[it[1]]
-        else:
-            for f, c in CAM_MID[it[1]].items():
-                kx.append(it[2] + int(np.searchsorted(it[4], ai_index(it[1], f))))
-                kc.append(c)
-    x = np.arange(N)
-    kc = np.array(kc, float)
-    # 前後に1周分のつながりを足して、継ぎ目でも速さがそろうようにする
-    n1 = sum(1 for v in kx if v < T)
-    ex = [v - T for v in kx[n1 - 3:n1]] + kx + [v + T for v in kx[2:4]]
-    ec = np.concatenate([kc[n1 - 3:n1], kc, kc[2:4]])
-    cam = np.stack([pchip(ex, np.log(ec[:, i]) if i == 2 else ec[:, i], x) for i in range(4)], 1)
-    cam[:, 2] = np.exp(cam[:, 2])
-    lim = .5 - .5 / cam[:, 2] - .004
-    lim = np.maximum(lim, 0)
-    cam[:, 0] = np.clip(cam[:, 0], .5 - lim, .5 + lim)
-    cam[:, 1] = np.clip(cam[:, 1], .5 - lim, .5 + lim)
+    F0, F1 = -12 * B, T                       # 下書きは -12拍 から。最後の12拍は、始まりの前と同じ
+    fr = np.arange(F0, F1)
+    bt = fr / B
 
-    k_of, ai, ws = np.zeros(N, int), np.full(N, -1.0), np.ones(N)
-    t = np.zeros(N)
-    e = np.zeros(N)
-    env = {n: np.zeros(N) for n in ("rain", "snow", "wind", "spray", "fl")}
-    lit = np.zeros(N)
-    scan = cam[:, :3].copy()
-    where = {}
-    for i, it in enumerate(items):
-        if it[0] == "L":
-            _, k, s, z = it
-            k_of[s:z] = k
-            where.setdefault(k, (s, z))
-        else:
-            _, k, s, z, idx = it
-            mid = (s + z) // 2
-            k_of[s:mid], k_of[mid:z] = k, k % 12 + 1
-            ai[s:z] = idx
-            r = np.arange(z - s)
-            ws[s:z] = np.maximum(1 - smooth(0, FADE, r), smooth(z - s - FADE - 1, z - s - 1, r))
+    # ── カメラ
+    cams = {}
+    for name, ((b0, b1), keys) in CAM.items():
+        kx = list(keys)
+        kc = np.array([keys[v] for v in kx], float)
+        c = np.stack([pchip(kx, np.log(kc[:, i]) if i == 2 else kc[:, i], bt) for i in range(4)], 1)
+        ker = np.exp(-(np.arange(-20, 21) / 9.0) ** 2)
+        c = np.stack([np.convolve(np.pad(c[:, i], 20, "edge"), ker / ker.sum(), "valid") for i in range(4)], 1)
+        for b, dx, dy, zz, ro, n in SNAP.get(name, []):
+            s = outx((fr - b * B + 1) / n)
+            c += np.stack([s * dx, s * dy, s * np.log(zz), s * ro], 1)
+        for b, v in KICK:
+            if b0 <= b < b1:
+                d = (fr - b * B) / 60
+                c[:, 2] += v * (1.0 if b != 0 else 1.0) * np.where(d < 0, 0, np.exp(-d * 5.5) * np.minimum(1, (d * 60 + 1) / 3))
+                c[:, 1] += v * .22 * spring(d, 7, 9)
+        c[:, 2] = np.exp(c[:, 2])
+        if name != "B":
+            lim = np.maximum(.5 - .5 / c[:, 2] - .004, 0)
+            c[:, 0] = np.clip(c[:, 0], .5 - lim, .5 + lim)
+            c[:, 1] = np.clip(c[:, 1], .5 - lim, .5 + lim)
+        cams[name] = c
+
+    paths = {k: morph(k, motion) for k in MORPH}
 
     def at(k, f):
-        it = next(q for q in items if q[0] == "M" and q[1] == k)
-        return it[2] + int(np.searchsorted(it[4], ai_index(k, f)))
+        """区間 k の f コマ目が映る、できあがりのコマ"""
+        return MORPH[k][0] * B + int(np.searchsorted(paths[k], ai_index(k, f)))
 
-    for it in items:
-        if it[0] != "L":
-            continue
-        _, k, s, z = it
-        a, b = s - FADE, z + 66
-        r = slice(max(0, a), min(N, b))
-        xx = np.arange(N)[r]
-        ok = k_of[r] == k
-        t[r] = np.where(ok, (xx - a) / FPS, t[r])
-        # 1枚目は2回出る(くり返しの前後)。同じ値になるので継ぎ目は一致する
-        e[r] = np.where(ok, smooth(a, s + 30, xx) * (1 - smooth(z - 4, b, xx)), e[r])
-        lit[r] = np.where(ok, smooth(a, s + 40, xx) * (1 - smooth(z - 20, z + 24, xx)), lit[r])
+    def ramp(a0, a1, b0, b1):
+        return smooth(a0, a1, fr) * (1 - smooth(b0, b1, fr))
 
-    def ramp(name, a0, a1, b0, b1, v=1.0):
-        q = np.arange(N)
-        env[name] = np.maximum(env[name], v * smooth(a0, a1, q) * (1 - smooth(b0, b1, q)))
+    # ── 場面ごとの、全コマぶんの状態
+    st = {}
+    for k in range(1, 13):
+        s = {n: np.zeros(len(fr)) for n in SC}
+        s["k"][:] = k
+        s["ai"][:] = -1
+        s["ws"][:] = 1
+        s["fsc"][:] = 1
+        c = cams[RUN[k]]
+        s["cx"], s["cy"], s["z"], s["rl"] = c.T
+        lo, hi = LIVE[k][0] * B, LIVE[k][1] * B
+        into = k - 1 in MORPH                 # 変身で入ってくる場面か、切り替えで入ってくる場面か
+        out = k in MORPH
+        t0 = {5: 72, 6: 93.4, 9: 144, 12: 196, 1: -12}.get(k)
+        t0 = lo - FADE if t0 is None else t0 * B
+        s["t"] = (fr - t0) / FPS
+        ein = smooth(lo - FADE, lo + 34, fr) if into else smooth(94.3 * B, 97 * B, fr) if k == 6 else np.ones(len(fr))
+        eout = 1 - smooth(hi - 4, hi + 60, fr) if out else np.ones(len(fr))
+        s["e"] = ein * eout
+        s["lt"] = (smooth(lo - FADE, lo + 40, fr) if into or k == 6 else np.ones(len(fr))) * (1 - smooth(hi - 24, hi + 20, fr) if out else 1)
+        if k in MORPH:
+            a, b = MORPH[k][0] * B, MORPH[k][1] * B
+            m = (fr >= a) & (fr < b)
+            s["ai"][m] = paths[k][fr[m] - a]
+            s["ws"][m] = 1 - smooth(a, a + FADE, fr[m])
+            s["k_switch"] = (a + b) // 2
+        if into:
+            a, b = MORPH[k - 1][0] * B, MORPH[k - 1][1] * B
+            m = (fr >= a) & (fr < b)
+            s["ai"][m] = paths[k - 1][fr[m] - a]
+            s["ws"][m] = smooth(b - FADE - 1, b - 1, fr[m])
+        st[k] = s
 
-    L = where
-    ramp("wind", at(5, 60), L[6][0], L[6][1] + 20, at(6, 50))
-    ramp("snow", at(7, 52), L[8][0], L[8][1], at(8, 48))
-    sw10 = int(np.flatnonzero(k_of == 11)[0])
-    ramp("rain", at(9, 52), L[10][0] - 20, sw10 - 40, sw10 - 4)
-    ramp("rain", sw10 + 4, sw10 + 60, L[11][1] + 10, at(11, 42), .85)
-    ramp("spray", -10 ** 6, -10 ** 6 + 1, L[1][1] + 10, L[1][1] + 70)
-    ramp("spray", T - 50, T + 30, 10 ** 6, 10 ** 6 + 1)
-    q = np.arange(N, dtype=float)
-    s12, z12 = L[12]
-    for t0, amp in ((s12 + 34, .95), (s12 + 43, .7), (s12 + 112, .9), (s12 + 119, .6), (at(12, 37), 3.2), (at(12, 41), 2.4)):
-        env["fl"] = np.maximum(env["fl"], amp * np.where(q < t0, np.exp(-((q - t0) / 1.6) ** 2), np.exp(-(q - t0) / (9 if amp < 1 else 16))))
-    env["fl"][k_of != 12] = 0
-    lit[(k_of == 12) & (env["fl"] > .02)] = 1
-    s, z = L[10]
-    u = np.clip((q - (s - FADE)) / (z - s + 2 * FADE), 0, 1)
-    u = u + .12 * np.sin(2 * np.pi * u) * -.5
-    m = k_of == 10
-    for c in range(3):
-        scan[m, c] = (SCAN10[0][c] + (SCAN10[1][c] - SCAN10[0][c]) * u)[m]
+    e = lambda k: st[k]["e"]
+    push = lambda k: smooth(LIVE[k][0] * B - FADE, LIVE[k][1] * B + 40, fr)
+    # 1 大波:舞台の下からせり上がり、0拍目で前へ崩れ落ちる
+    s = st[1]
+    d = bt
+    rise = outx((d + 3.9) / 2.5)
+    s["fdy"] = np.where(d < 0, (1 - rise) * .78, 0) - .020 * np.exp(-((d + .9) / .7) ** 2) + .030 * spring(d, .42, .85)
+    s["frt"] = np.where(d < 0, -.34 * (1 - rise), 0) - .085 * smooth(-1.6, -.45, d) * (1 - smooth(-.42, 0, d)) + .055 * spring(d, .40, .75)
+    s["fsc"] = 1 + .05 * np.exp(-((d + .5) / .6) ** 2) + .035 * spring(d, .5, 1.0)
+    s["kf"] = .085 * push(1) * e(1) * (bt > 0) + .012
+    s["kf"] *= e(1)
+    # 2 赤富士:雲が流れ、山はどっしりと
+    s = st[2]
+    s["p0"] = -.17 * (1 - np.clip((fr - LIVE[2][0] * B + FADE) / ((LIVE[2][1] - LIVE[2][0]) * B + FADE + 40), 0, 1))
+    s["kf"] = .055 * push(2) * e(2)
+    s = st[3]
+    s["p0"] = bt - 43.0
+    s["p1"] = 1.25 * smooth(41.9, 43.6, bt) * (1 - smooth(48.2, 50.4, bt))   # 42拍で灯りが落ちて黒地の鳳凰へ、48拍から戻る
+    # 4 写楽
+    s = st[4]
+    hd = sum(a * outx((fr - b * B + 1) / 10) for b, a in ((64, .030), (66, -.062), (68, .078)))
+    s["p0"] = -hd - .004 * np.sin(bt * 9) * smooth(68, 69, bt) * (1 - smooth(70, 71, bt))
+    s["p1"] = .10 * outx((fr - 64 * B) / 9) + .09 * outx((fr - 66 * B) / 9) - .02 * outx((fr - 68 * B) / 9)
+    s["p2"] = np.sin(bt * np.pi / 2)
+    s["p3"] = .30 + .95 * ((np.maximum(bt - 60.5, 0) / 4) % 1) ** .8
+    s["kf"] = e(4) * (.012 + .030 * outx((fr - 64 * B) / 9) + .030 * outx((fr - 66 * B) / 9) + .035 * outx((fr - 68 * B) / 9))
+    # 5 円相は、一小節で一気に
+    s = st[5]
+    s["p0"] = 1.03 * smooth(76.9, 80.2, bt) ** .85
+    s["p1"] = outx((bt - 80.0) / 1.8) * (bt >= 80)                   # 輪の中へ、空がにじんで広がる
+    s["p2"] = outx((bt - 80.4) / 2.6) + .035 * spring((bt - 82) * B / 60, .8, 1.4)
+    s["p3"] = -.42 * (1 - outx((bt - 80.4) / 3.0))
+    s["kf"] = .055 * smooth(72, 86, bt)
+    s = st[6]
+    s["p0"] = .55 + .75 * np.exp(-((bt - 97.2) / 1.0) ** 2) + .85 * np.exp(-((bt - 101.2) / 1.1) ** 2)
+    s["kf"] = .07 * push(6) * e(6)
+    s = st[7]
+    s["p0"] = .010 * np.sin((bt - 116) * np.pi / 4)
+    s["p1"] = np.zeros(len(fr))
+    s["kf"] = .035 * push(7) * e(7)
+    s["kn"] = .055 * push(7) * e(7)
+    s = st[9]
+    x = smooth(145, 160, bt)
+    s["kn"] = (.02 + .62 * x ** 1.3) * e(9)
+    s["kf"] = .055 * x * e(9)
+    s["lt"] = (.35 + .65 * smooth(146, 153, bt)) * (1 - smooth(160, 162, bt))
+    # 10 大はし:空の雨から、橋へ見下ろしていく
+    s = st[10]
+    u = np.clip((bt - 167) / 14.2, 0, 1)
+    u = u - .10 * np.sin(2 * np.pi * u)
+    for i, n in enumerate(("sx", "sy", "sz")):
+        s[n] = SCAN10[0][i] + (SCAN10[1][i] - SCAN10[0][i]) * u
+    s["sz"] *= cams["D"][:, 2] / np.interp(bt, [168, 180], [1.10, 1.05])
+    s = st[12]
+    s["p0"] = np.where(bt < 200, -1, -.03 + 1.2 * outx((fr - 200 * B + 1) / 13))
+    s["p1"] = .012 * np.maximum(bt - 196, 0)
+    s["kf"] = .05 * smooth(200, 214, bt)
 
-    # 1周ぶんを、L1 のまんなかから切り出す
-    lines = []
-    for n in range(half, half + T):
-        gt = n / FPS
-        lines.append(f"{k_of[n]} {ai[n]:.4f} {ws[n]:.4f} {cam[n,0]:.6f} {cam[n,1]:.6f} {cam[n,2]:.6f} {cam[n,3]:.6f} {t[n]:.4f} {e[n]:.4f} "
-                     f"{env['rain'][n]:.4f} {env['snow'][n]:.4f} {env['wind'][n]:.4f} {env['spray'][n]:.4f} {env['fl'][n]:.4f} {gt:.4f} {lit[n]:.4f} "
-                     f"{scan[n,0]:.6f} {scan[n,1]:.6f} {scan[n,2]:.6f}")
-    (OUT / "score.txt").write_text("\n".join(lines) + "\n")
-    scenes = {"total": T, "fps": FPS,
-              "live": {k: [v[0] - half, v[1] - half] for k, v in where.items()},
-              "morph": {it[1]: [it[2] - half, it[3] - half] for it in items if it[0] == "M"},
-              "flash": [int(v - half) for v in (s12 + 34, s12 + 112, at(12, 37))]}
-    # 音楽づくりのための目印:区間 k の f コマ目(6コマおき)が、できあがりの何コマ目に映るか
-    scenes["cues"] = {str(k): [[f, (at(k, f) - half) % T] for f in range(CUT_START.get(k, 1), CUT_END.get(k, 120), 6)] for k in range(1, 13)}
-    (OUT / "scenes.json").write_text(json.dumps(scenes, indent=1))
-    (Path(__file__).parent / "scenes.json").write_text(json.dumps(scenes))  # 保存しておく(make_music.py が読む)
-    v = np.hypot(np.diff(cam[:, 0]), np.diff(cam[:, 1])) + np.abs(np.diff(np.log(cam[:, 2])))
-    print(f"1周 {T} コマ = {T / FPS:.2f} 秒。原画 {sum(LIVE.values()):.1f} 秒。カメラの1コマの動きの最大 {v.max():.5f}")
+    # ── 天気
+    g = {n: np.zeros(len(fr)) for n in GL}
+    g["gt"] = fr / FPS
+    g["blur"][:] = 1
+    sw10 = (MORPH[10][0] + MORPH[10][1]) * B // 2
+    r1 = ramp(at(9, 46), 167 * B, sw10 - 46, sw10 - 6)
+    r2 = .85 * smooth(sw10 + 2, sw10 + 60, fr) * (1 - smooth(196 * B, 198 * B, fr)) * (1 + .25 * np.exp(-((bt - 190.4) / .8) ** 2) + .25 * np.exp(-((bt - 193.6) / .8) ** 2))
+    g["rain"] = np.where(fr < sw10, r1, r2)
+    g["rsl"] = np.where(fr < sw10, .13, .5)
+    g["snow"] = ramp(at(7, 52), 136 * B, 146.5 * B, 147.5 * B)
+    g["wind"] = ramp(92.6 * B, 95 * B, 105 * B, at(6, 52)) * (.75 + .35 * np.exp(-((bt - 97.5) / 1.2) ** 2) + .35 * np.exp(-((bt - 101.5) / 1.2) ** 2))
+    g["wind"] = np.clip(g["wind"], 0, 1)
+    g["gold"] = ramp(33 * B, 37 * B, 50 * B, 53.5 * B)
+    g["spray"] = smooth(-6, -.5, bt) * (1 - smooth(9, 11, bt)) * (.75 + 1.1 * np.where(bt < 0, 0, np.exp(-np.maximum(bt, 0) / 2.2))) + (.9 * np.exp(-np.maximum(bt - 11.7, 0) / 1.6) * smooth(11.4, 11.9, bt))
+    q = fr.astype(float)
+    for b, amp, dec in ((196, .9, 14), (200, 1.0, 11), (200.35, .8, 9), (204, .55, 9), (204.3, .4, 8), (208, .9, 12), (208.3, .7, 14), (211.6, .5, 10)):
+        t0 = b * B
+        g["flash"] = np.maximum(g["flash"], amp * np.where(q < t0, np.exp(-((q - t0) / 1.3) ** 2), np.exp(-np.maximum(q - t0, 0) / dec)))
+
+    # ── 1コマずつ、どの場面を映すか決める
+    rows = np.zeros((T, len(SC) * 2 + len(GL)), np.float32)
+    for n in range(T):
+        f = n - T if n >= FX[5][0] * B else n          # 最後の波の舞台は、始まりの前として描く
+        i, i12 = f - F0, n - F0
+        b = n / B
+        fx = next((x for x, (p, q1) in FX.items() if p <= b < q1), 0)
+        if fx:
+            ka, kb = FXS[fx]
+        else:
+            ka = next((k for k, (p, q1) in LIVE.items() if p <= b < q1), None)
+            if ka is None:
+                m = next(k for k, (p, q1) in MORPH.items() if p <= b < q1)
+                ka = m if n < st[m]["k_switch"] else m + 1
+            kb = 0
+        ia = i12 if fx == 5 else i
+        rows[n, :len(SC)] = [st[ka][c][ia] for c in SC]
+        if kb:
+            rows[n, len(SC):2 * len(SC)] = [st[kb][c][i] for c in SC]
+        rows[n, 2 * len(SC):] = [g[c][i] for c in GL]
+        rows[n, 2 * len(SC) + 9] = g["flash"][i12]
+        rows[n, 2 * len(SC)] = fx
+        rows[n, 2 * len(SC) + 1] = n - FX[fx][0] * B if fx else 0
+    with open(OUT / "score.f32", "wb") as fo:
+        fo.write(np.array(rows.shape, np.int32).tobytes())
+        fo.write(rows.tobytes())
+    scenes = {"total": T, "fps": FPS, "beat": B, "live": LIVE, "morph": MORPH, "fx": FX,
+              "cues": {str(k): [[f, at(k, f)] for f in range(CUT_START.get(k, 1), CUT_END.get(k, 120), 6)] for k in MORPH}}
+    (Path(__file__).parent / "scenes.json").write_text(json.dumps(scenes))
+    print(f"1周 {T} コマ = {T / FPS:.2f} 秒、{T // B} 拍")
+    for k in MORPH:
+        v = np.diff(paths[k])
+        print(f"  変身{k}: 1コマに進む量 最大 {v.max():.2f}")
 
 
 if __name__ == "__main__":

@@ -26,8 +26,12 @@ Open Access について:https://www.metmuseum.org/policies/image-resources
 
 | # | 作品 | 今の画像 | 問題 | 次にやること |
 | --- | --- | --- | --- | --- |
-| 5 | 北斎肖像 | Pinterest の画像 683×972 | 出どころ不明。小さい | 所蔵先(図書館・美術館)の大きい画像を探す |
+| 5 | 北斎肖像 | **差し替え済み** 905×1287。https://commons.wikimedia.org/wiki/File:Portrait_of_Hokusai_by_Keisai_Eisen.jpg (前は Pinterest の 683×972) | 所蔵先のページは未確認 | さらに大きい画像があれば入れ替える |
 | 3 | 八方睨み鳳凰図(葛飾北斎、1848年、岩松院 本堂の天井画) | いただいた画像 1213×1007(Japaaan の記事の画像) | 絵そのものは著作権が切れている。写真を撮った人・提供元と利用条件は未確認 | 提供元の利用条件を確かめるか、岩松院・小布施町が公開している画像を探す |
+
+| 3' | 鳳凰図の彩色下絵(葛飾北斎。天井画のための、黒地に描いた彩色の下絵) | 2534×1860。https://commons.wikimedia.org/wiki/File:Ceiling_of_Ganshoin_temple_at_Obuse.jpg (Commons ではパブリックドメインと表示) | 写真の提供元(visipix.com)の条件は未確認 | 鳳凰の場面の山場で、天井画から闇の中のこの絵へ変わる |
+
+自分だけで見るアプリなので使っているが、公開の場所(GitHub)には置かない。
 
 ## 加工
 `tools/prepare_images.py` で次の加工だけをしている。絵そのものには手を加えていない。
@@ -42,6 +46,13 @@ Open Access について:https://www.metmuseum.org/policies/image-resources
 (北斎肖像と八方睨み鳳凰図は仮の素材のまま)。美術館の画像の置き場所は images2.metmuseum.org へ移っている。
 
 ## 音楽について
-`ios/HokusaiLoop/hokusai-music.wav` は、`tools/make_music.py` がその場で作った音。録音や既存の曲は
-使っていない。人の掛け声(`sounds/kakegoe-*.wav`)は、Figma Weave の音声 AI(Qwen-3 TTS)で作った声を
-切り分けたもの。箏のような音は弦をはじいたときの倍音を重ねて作り、音階は都節音階(レ・ミ♭・ソ・ラ・シ♭)。
+`ios/HokusaiLoop/hokusai-music.wav` は、`tools/make_music.py` がその場で作った音。既存の曲は使っていない。
+箏・三味線・尺八・太鼓は、本物の楽器の録音を1音ずつ借りて、この映像のための節を弾いている:
+- FluidR3 GM(Frank Wen ほか):CC BY 3.0
+- Musyng Kite:CC BY-SA 3.0
+- 受け取り元:https://github.com/gleitz/midi-js-soundfonts
+
+撥や爪が当たる音、息の音、大太鼓の腹に響く低音、締太鼓・拍子木・付け打ち・おりん・鐘、波・雨・風・雷・木戸・筆・
+ばれんなどは、物の動き方を計算して作っている(`tools/sound/instruments.py`)。
+人の掛け声(`sounds/kakegoe-*.wav`)は、Figma Weave の音声 AI(Qwen-3 TTS)で作った声を切り分けたもの。
+音階は、かげりのある都節音階(レ・ミ♭・ソ・ラ・シ♭)と、朝の場面だけ明るい陽音階(レ・ミ・ソ・ラ・シ)。
