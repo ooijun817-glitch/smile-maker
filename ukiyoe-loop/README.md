@@ -1,24 +1,30 @@
 # 動く浮世絵
 
-北斎を中心に、写楽・広重も加えた7枚の浮世絵を AI(Kling)で動かしてつなぎ、iPhone で
-全画面でくり返し流す。和風の音楽(プログラムで作ったもの)も一緒に流す。駅のデジタルサイネージのように、趣きある日本と現代らしさ、生きるが如くのダイナミックな動きで目を引く。
-自分で使うだけのアプリで、App Store には出さない。
+北斎・写楽・広重の12枚の浮世絵が、次々に姿を変えながら動きつづける映像を、iPhone の全画面でくり返し流す。
+和風の音楽(プログラムで作ったもの)も一緒に流す。駅のデジタルサイネージのように、趣きある日本と現代らしさ、
+生きるが如くのダイナミックな動きで目を引く。自分で使うだけのアプリで、App Store には出さない。
 
-流れ(1周 約34秒):神奈川沖浪裏 → 赤富士 → 八方睨み鳳凰図 → 写楽 → 北斎肖像 → 駿州江尻
-→ 洗馬(広重)→ 神奈川沖浪裏に戻る(1秒の重ね合わせで最初へ)。くわしくは [STORYBOARD.md](STORYBOARD.md)。
+流れ(1周 100.5秒):神奈川沖浪裏 → 赤富士 → 八方睨み鳳凰図 → 写楽 → 北斎肖像 → 駿州江尻 → 洗馬 → 蒲原 夜之雪
+→ 日本橋 朝之景 → 大はしあたけの夕立 → 庄野 白雨 → 山下白雨 → 神奈川沖浪裏に戻る。くわしくは [STORYBOARD.md](STORYBOARD.md)。
+
+作り方は2段になっている。
+- **変身の部分**:AI(Kling)で作った区間の動画。カクつきを自作の補間で直してから使う
+- **絵を見せる部分**:美術館の高精細な原画そのものを、プログラムで動かす(波・雲・雨・雪・風・雲母の光・稲妻)
 
 ## フォルダ
 
 | 場所 | 中身 |
 | --- | --- |
-| `images/` | 7枚を 1920×1296 にそろえたもの(`tools/prepare_images.py` で作成)。仮の素材から作った2枚は `work/images/` |
+| `images/` | 12枚を 1920×1296 にそろえたもの(`tools/prepare_images.py` で作成)。仮の素材から作った2枚は `work/images/` |
 | `STORYBOARD.md` | 絵コンテ(流れ・見せ場・指示文の日本語の意味) |
 | `prompts.json` | 区間ごとの指示文(下書き入り) |
 | `segments/` | 区間ごとの動画、最後のコマ、確認用の5コマ並べ |
 | `tools/kling.py` | Kling に送る・待つ・受け取る |
 | `tools/make_segment.py` | 区間を1つ作る |
 | `tools/join.py` | 区間を順につないで1本にする |
-| `tools/make_music.py` | 1周(34.33秒)にぴったり合う和風の音楽を作る(`ios/HokusaiLoop/hokusai-music.wav`) |
+| `tools/smooth_motion.py` | AI 動画のカクつき(止まりコマ)を見つけて、間のコマを描き直す |
+| `tools/render/` | 仕上げの描画。`director.py`=演出表(カメラ・時間・雨や雪の量)、`film.c`=描画、`flow.h`=動きを読む補間、`make_plates.py`=原画の準備、`build.py`=まとめ |
+| `tools/make_music.py` | 1周にぴったり合う和風の音楽を作る(`ios/HokusaiLoop/hokusai-music.wav`) |
 | `ios/` | iPhone アプリ(Xcode で開く) |
 | `SOURCES.md` | 絵の出どころとライセンス |
 
@@ -63,6 +69,24 @@ Topaz は長さに関係なく1回 176 クレジットかかる。1区間だけ�
 
 1秒60コマにすると長さが少し変わる(34.33秒 → 34.30秒)ので、音楽(`tools/make_music.py` の
 `FPS` と `LOOP_FRAMES`)を動画のコマ数に合わせて作り直す。
+
+### 4.6 仕上げの描画(2026-12-22 から。AI のクレジットは使わない)
+用意するもの:区間の動画 `segments/seg1〜12.mp4`、画質を上げた1本 `work/upscaled/hokusai-loop-12seg-2x60.mp4`、
+美術館の原画 `work/met/`(`SOURCES.md` の画像)。どれも GitHub にはないが、Weave の作成番号(`segments/*.json`)と
+美術館のサイトから取り寄せ直せる。
+```
+mkdir -p work/bin
+gcc -O3 -march=native -ffast-math -w -o work/inbetween tools/render/inbetween.c -lm
+gcc -O3 -march=native -ffast-math -w -o work/bin/film tools/render/film.c -lm
+python3 tools/smooth_motion.py plan && python3 tools/smooth_motion.py fill   # カクつきを直す
+python3 tools/render/build.py clean
+python3 tools/render/make_plates.py    # 原画の準備
+python3 -c "import sys;sys.path.insert(0,'tools');import numpy as np,smooth_motion as m;np.save('work/smooth/tl.npy',m.timeline().astype(np.uint8))"
+python3 tools/render/director.py       # 演出表を作る(秒数・カメラを変えるときはここ)
+python3 tools/make_music.py            # 音楽を同じ長さ・節目で作り直す
+python3 tools/render/build.py render && python3 tools/render/build.py encode
+tools/render/still.sh 487 確かめ.jpg    # 1コマだけ描いて見る
+```
 
 ### 5. iPhone に入れる(Mac で)
 1. `ios/HokusaiLoop.xcodeproj` を Xcode(16 以降)で開く

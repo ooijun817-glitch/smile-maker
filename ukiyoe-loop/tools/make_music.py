@@ -1,4 +1,4 @@
-"""動画の1周(34.30秒)にぴったり合う、くり返し用の和風の音楽を作る。
+"""動画の1周(約100秒)にぴったり合う、くり返し用の和風の音楽を作る。
 
     python3 tools/make_music.py
 
@@ -8,7 +8,7 @@
 - 三味線の音は、バチで弾く鋭い出だし、「さわり」のビーンという響き、胴の皮を打つ音で作る。
   動きの大きい場面のリズムを三味線、静かな場面を箏が受け持つ
 - 音階は箏でよく使う都節音階(レ・ミ♭・ソ・ラ・シ♭)
-- 太鼓は2種類:低く大きく響く大太鼓と、高く締まった音の締太鼓。場面ごとに約130拍/分で刻む。
+- 太鼓は2種類:低く大きく響く大太鼓と、高く締まった音の締太鼓。全編を約129拍/分の同じ拍で刻む。
   写楽の見得では歌舞伎の拍子木を鳴らす
 - 低い持続音を薄く敷く
 - 人の掛け声(よーっ、はっ、いやーっ、それっ、日本一)を場面の山場に入れる。
@@ -18,6 +18,7 @@
 - 録音や既存の曲は使っていない(すべてこのプログラムで作った音)
 """
 
+import json
 import wave
 from pathlib import Path
 
@@ -29,17 +30,14 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "ios" / "HokusaiLoop" / "hokusai-music.wav"
 
 SR = 44100
-# 1周の長さは、アプリに入れる動画に合わせる。
-# 画質を上げた動画(1秒60コマ)。12区間になった(2026-10-29)ので約59秒。
-# LOOP_FRAMES は、アプリに入れる動画のコマ数(ffprobe で数える)に合わせる。
-FPS = 60
-LOOP_FRAMES = 3555
+# 1周の長さと場面の節目は、演出表(tools/render/director.py が書く scenes.json)から読む
+SC = json.loads((Path(__file__).resolve().parent / "render" / "scenes.json").read_text())
+FPS = SC["fps"]
+LOOP_FRAMES = SC["total"]
 L = round(LOOP_FRAMES / FPS * SR)      # 1周の長さ(サンプル数)
 T = L / SR
-
-# 場面の切り替わり(秒)。区間のつなぎ目(元の1秒24コマの動画でのコマ位置)に合わせている
-SEG_START = [0, 122, 243, 364, 485, 606, 727, 847, 967, 1087, 1207, 1327]
-CUTS = [n / 24 for n in SEG_START] + [T]
+BEATS = 4 * round(T * 129 / 60 / 4)    # 1周がちょうど小節で割り切れる拍数
+S16 = T / BEATS / 4                    # 16分音符の長さ(秒)
 
 # 都節音階:レを基準に 0, 1, 5, 7, 8 半音
 SCALE = [0, 1, 5, 7, 8]
@@ -229,217 +227,248 @@ def run(start, end, degrees, vel=0.7, bend_every=0, bend=1.0):
         note(tm, d, vel, b)
 
 
-c = CUTS
-# 区間1 大波→赤富士:力強く始まり、波が砕けて落ち、晴れた空へ
-place(taiko(1.0), c[0]); place(taiko(0.6), c[0] + 0.12)
+def IN(k):
+    """場面 k の原画が始まる時刻"""
+    return SC["live"][str(k)][0] / FPS % T
+
+
+def OUTT(k):
+    """場面 k の原画が終わり、次への変身が始まる時刻"""
+    return SC["live"][str(k)][1] / FPS % T
+
+
+def C(k, f):
+    """区間 k(変身)の f コマ目が映る時刻"""
+    a = np.array(SC["cues"][str(k)], float)
+    return float(np.interp(f, a[:, 0], a[:, 1])) / FPS
+
+
+def Q(t, n=1):
+    """いちばん近い16分音符(n=2 なら8分、4 なら1拍)にそろえる"""
+    return round(t / (S16 * n)) * S16 * n
+
+
+def beat(start, end, pattern, vel=1.0, swell=0.0):
+    """全編共通の拍の上で、start〜end を太鼓で刻む。swell は終わりへ向けた強まり"""
+    i0, i1 = round(start / S16), round(end / S16)
+    for i in range(i0, i1):
+        ch = pattern[i % len(pattern)]
+        v = vel * (1 + swell * (i - i0) / max(1, i1 - i0))
+        tm = i * S16
+        if ch in "Oo":
+            place(odaiko((1.0 if ch == "O" else 0.6) * v), tm, -0.05)
+        elif ch == "K":
+            place(ka(0.9 * v), tm, -0.15)
+        elif ch in "Xx":
+            place(shime((1.0 if ch == "X" else 0.55) * v), tm, 0.25)
+
+
+def kphrase(start, degrees, n=2, vel=0.6, grow=0.0):
+    """琴の節。n=2 で8分音符、4 で1拍ずつ。None は休み"""
+    t0 = Q(start, 2)
+    for i, d in enumerate(degrees):
+        if d is not None:
+            note(t0 + i * n * S16, d, vel * (1 + grow * i / len(degrees)))
+
+
+def sphrase(start, degrees, n=1, vel=0.55, grow=0.0, dur=1.3):
+    """三味線の節"""
+    t0 = Q(start, 2)
+    for i, d in enumerate(degrees):
+        if d is not None:
+            sham(t0 + i * n * S16, d, vel * (1 + grow * i / len(degrees)), dur=dur)
+
+
+def climax(at, ka_n=4, don_n=3, gap=2):
+    """山場:「カカカッ」のあとに大太鼓の連打"""
+    at = Q(at, 2)
+    for i in range(ka_n):
+        place(ka(0.8 + 0.1 * i), at - (ka_n - i) * S16 * .75, -0.15)
+    for i in range(don_n):
+        place(odaiko(1.0), at + i * gap * S16, -0.05 + 0.1 * (i % 2))
+    return at
+
+
+def roll(start, end, v0, v1, n=1, inst=shime, pan=0.25):
+    """だんだん強くなる細かい刻み"""
+    tm = np.arange(Q(start), end - S16 * .5, S16 * n)
+    for i, x in enumerate(tm):
+        place(inst(v0 + (v1 - v0) * i / len(tm)), x, pan * ((i % 2) * 2 - 1) if pan else 0)
+
+
+# ==== 1 神奈川沖浪裏 → 赤富士 ====
+place(taiko(1.0), 0); place(odaiko(1.0), 0); place(odaiko(.8), S16 * 3)
 for d in (5, 7, 9, 12):
-    note(c[0], d, 0.9)                                    # 始まりの和音
-run(c[0] + 0.5, c[0] + 1.8, [10, 11, 12, 13, 14, 15], 0.75)  # 波が立ち上がる
-run(c[0] + 1.9, c[0] + 3.0, [16, 14, 12, 10, 8, 6], 0.85)    # 砕けて落ちる
-sham_run(c[0] + 0.5, c[0] + 1.85, [5, 5, 7, 5, 7, 7, 8, 7, 8, 10], 0.75)  # 三味線の刻み
+    note(0, d, 0.9)
+beat(S16 * 4, C(1, 44), "O.KoO.K.O.oKK.xK", .95, .2)
+kphrase(S16 * 6, [10, 11, 12, 13, 14, 15, 14, 12], 2, .6, .4)          # うねり
+sphrase(OUTT(1) - .2, [5, 5, 7, 5, 7, 7, 8, 7, 8, 10, 8, 10, 12, 10, 12, 13], 1, .6, .4)  # 波が立ち上がる
+hit = climax(C(1, 44), 4, 4)                                           # 砕ける
+kphrase(hit, [16, 14, 12, 10, 8, 6], 1, .85)
 for d in (5, 10):
-    sham(c[0] + 1.9, d, 1.0)                              # 砕けるところで一撃
-for tm, d in ((3.4, 9), (4.1, 12), (4.6, 11)):
-    note(c[0] + tm, d, 0.6)                               # 晴れた空
+    sham(hit, d, 1.0)
+beat(hit + S16 * 8, IN(2), "O.xKK.x.o.oKK.xK", .85, -.25)
+sphrase(hit + S16 * 10, [10, 8, 10, 7, 10, 8, 12, 10, 8, 7, 8, 10, 12, 13, 12, 10], 1, .5)
+kphrase(C(1, 88), [9, None, 12, None, 11, 9], 2, .5)
 
-# 区間2 赤富士→鳳凰:山頂から鳳凰が生まれ、高く舞い上がる
-note(c[1] + 0.1, 7, 0.7)
-run(c[1] + 0.9, c[1] + 2.4, [7, 9, 10, 12, 14, 15, 17], 0.7)
-sham_run(c[1] + 1.6, c[1] + 2.5, [7, 8, 10, 12, 13, 15], 0.65)  # 姿を現す直前の盛り上げ
-sham(c[1] + 2.6, 10, 0.9, slide=2.0)
-place(taiko(0.5), c[1] + 2.5)
-for d in (15, 17, 19):
-    note(c[1] + 2.6, d, 0.8, dur=4.0)                     # 鳳凰が姿を現す
-note(c[1] + 3.8, 18, 0.6, bend=1.0)
+# ==== 2 赤富士(朝の光)→ 鳳凰 ====
+place(odaiko(.9), Q(IN(2), 4))
+for d in (5, 9, 12, 14):
+    note(Q(IN(2), 4), d, .7, dur=4.0)
+beat(IN(2) + S16 * 4, OUTT(2), "O...x.K.o...x.K.", .7)
+kphrase(IN(2) + S16 * 6, [14, None, 12, None, 11, 12, 14, 15], 2, .5)
+beat(OUTT(2), C(2, 62), "O.xKK.x.o.oKK.xK", .8, .35)
+kphrase(C(2, 24), [7, 9, 10, 12, 14, 15, 17, 19], 2, .55, .5)
+sphrase(C(2, 38), [5, 7, 8, 10, 8, 10, 12, 13, 12, 13, 15, 17], 1, .5, .5)
+hit = climax(C(2, 62), 5, 3)                                           # 鳳凰が姿を現す
+for d in (12, 15, 17, 19):
+    note(hit, d, .8, dur=4.0)
+sham(hit, 10, .9, slide=2.0)
+beat(hit + S16 * 6, IN(3), "O.xKK.x.o.oKK.xK", .85)
+sphrase(hit + S16 * 8, [15, 13, 15, 12, 13, 10, 12, 10, 8, 10, 12, 13], 1, .55)
 
-# 区間3 鳳凰→写楽:目へ寄る緊張が高まり、見得で決まる
-run(c[2] + 0.2, c[2] + 2.8, [10, 10, 10, 11, 10, 11, 12, 11, 12, 13], 0.4)
-hits = c[2] + 0.3 + np.cumsum(np.geomspace(0.42, 0.09, 14))  # だんだん速く
-for i, tm in enumerate(hits):
-    if tm < c[2] + 2.95:
-        sham(tm, 5 if i % 3 else 8, 0.45 + 0.035 * i)
-for d in (5, 8, 12):
-    sham(c[2] + 3.0, d, 1.0, dur=1.6)                     # 見得
-place(taiko(0.9), c[2] + 3.0); place(taiko(0.9), c[2] + 3.25)  # 見得
+# ==== 3 鳳凰(金の光)→ 写楽 ====
+beat(IN(3), OUTT(3), "O.xKo.x.O.xKo.xK", .85)
+kphrase(IN(3) + S16 * 2, [19, 17, 15, 17, 14, 15, 12, 14], 2, .45)     # 金の光が走る
+kphrase(IN(3) + S16 * 2, [12, 14, 15, 17, 19, 20, 19, 17], 1, .3)
+eye = C(3, 73)
+gap = np.cumsum(np.geomspace(.42, .075, 60))
+gap = gap[gap < eye - OUTT(3) - .05]
+for i, x in enumerate(gap):                                            # 目へ寄る。だんだん速く
+    place(shime(.35 + .5 * i / len(gap)), OUTT(3) + x, .2)
+    if i % 2 == 0:
+        sham(OUTT(3) + x, 5 if i % 3 else 8, .4 + .4 * i / len(gap))
+beat(OUTT(3), eye - S16 * 6, "O.......o.......", .8, .3)
+hit = climax(eye, 6, 2, 3)                                             # 見得
 for d in (2, 5, 8, 11):
-    note(c[2] + 3.0, d, 0.95)
-note(c[2] + 4.2, 6, 0.6, bend=1.0)
+    note(hit, d, .95)
+for d in (5, 8, 12):
+    sham(hit, d, 1.0, dur=1.6)
+place(hyoshigi(1.0), hit + S16 * 6, .3); place(hyoshigi(.9), hit + S16 * 9, .3)
+beat(hit + S16 * 12, IN(4), "O.....K.o...K.K.", .75)
 
-# 区間4 写楽→北斎:張りつめた空気がほどけ、静かになる
-run(c[3] + 0.4, c[3] + 2.6, [13, 11, 10, 8, 7, 5], 0.55)
-note(c[3] + 3.2, 7, 0.45, bend=1.0, dur=4.0)
-note(c[3] + 4.3, 10, 0.4)
+# ==== 4 写楽 → 北斎 ====
+place(odaiko(1.0), Q(IN(4), 4)); place(hyoshigi(.9), Q(IN(4), 4) + S16 * 2, .3)
+voice("nipponichi", Q(IN(4), 4) + S16 * 7, .9, .25)
+beat(IN(4) + S16 * 4, OUTT(4), "O..xK.x.o..xK.xK", .7)
+for tm, d, sl in ((10, 7, 0.0), (14, 8, 1.0), (18, 10, 0.0)):
+    sham(Q(IN(4), 4) + tm * S16, d, .7, slide=sl, dur=1.6)
+beat(OUTT(4), IN(5), "O.x.K...o.x.K...", .65, -.5)
+kphrase(C(4, 24), [13, 11, 10, 8, 7, 5, None, 7, None, 10], 2, .5, -.3)
+sphrase(C(4, 50), [12, None, 10, 8, 7, None, 5, None, 7, 8, 10, None], 1, .4)
 
-# 区間5 北斎→江尻:風が起こり、紙が舞う。軽やかな速い音
-for start in (0.6, 1.9, 3.1):
-    k = rng.integers(10, 14)
-    run(c[4] + start, c[4] + start + 0.7, [k, k + 2, k + 1, k + 3, k + 2], 0.45)
-note(c[4] + 4.4, 12, 0.5, bend=1.0)
-for tm, d in ((1.3, 13), (1.45, 12), (2.6, 14), (2.72, 13), (3.9, 12), (4.05, 10)):
-    sham(c[4] + tm, d, 0.45, dur=0.8)                     # 風に舞う紙のような軽いはじき
+# ==== 5 北斎(静けさ)→ 江尻 ====
+place(odaiko(.6), Q(IN(5), 4))
+note(Q(IN(5), 4) + S16 * 2, 7, .45, bend=1.0, dur=4.0)
+note(Q(IN(5), 4) + S16 * 10, 10, .4, dur=4.0)
+hit = climax(C(5, 12), 3, 2)                                           # 風が起こる
+voice("sore", hit, .9, -.1)
+beat(hit + S16 * 4, IN(6), "O.KxK.xKo.oKKxKx", .85)
+for j, x in enumerate(np.arange(hit + S16 * 4, IN(6) - .5, S16 * 12)):
+    k = [10, 12, 11, 13, 10, 12][j % 6]
+    kphrase(x, [k, k + 2, k + 1, k + 3, k + 2], 1, .42)
+    sphrase(x + S16 * 6, [k - 2, k, k - 1, k + 1, k, k + 2, k + 1, k - 1], 1, .5, dur=.8)
 
-# 区間6 江尻→洗馬:日が暮れ、月が昇る。ゆっくり静かに
-note(c[5] + 0.5, 5, 0.5, dur=4.0)
-note(c[5] + 1.7, 9, 0.45, bend=1.0, dur=4.0)
-note(c[5] + 2.9, 12, 0.4, dur=4.0)
-note(c[5] + 4.0, 10, 0.4, bend=-1.0, dur=4.0)
+# ==== 6 江尻(風)→ 洗馬 ====
+beat(IN(6), OUTT(6), "O.KxK.xKo.oKKxKx", .9)
+sphrase(IN(6) + S16 * 2, [10, 12, 11, 13, 12, 14, 13, 15, 13, 12, 10, 12, 10, 8, 7, 8], 1, .6)
+kphrase(IN(6) + S16 * 8, [17, 15, 14, 15, 12, 14, 10], 2, .45)
+beat(OUTT(6), IN(7), "O.xKK.xKo.x.K.x.", .75, -.45)
+kphrase(C(6, 30), [12, None, 10, None, 9, None, 7, None, 5], 2, .45)
+sphrase(C(6, 40), [5, 7, 8, 7, 5, 7, 8, 10, 8, 7, 5, None], 1, .42, -.3)
 
-# 区間7 洗馬→蒲原 夜之雪:雪が降りはじめる。高い琴の音を、雪のようにまばらに
-note(c[6] + 0.3, 5, 0.45, dur=4.0)
-for i, tm in enumerate(np.sort(rng.uniform(0.6, 4.6, 9))):
-    note(c[6] + tm, int(rng.choice([12, 13, 15, 17, 18])), 0.22 + 0.02 * i, dur=2.5)
-note(c[6] + 2.4, 8, 0.4, bend=-1.0, dur=4.0)
+# ==== 7 洗馬(月)→ 蒲原 ====
+place(odaiko(.6), Q(IN(7), 4))
+for d in (5, 12):
+    note(Q(IN(7), 4), d, .5, dur=4.0)
+beat(IN(7) + S16 * 8, C(7, 60), "O.......o...K...", .5)
+kphrase(IN(7) + S16 * 6, [12, None, 14, 12, None, 10, None, 9], 2, .42)
+sham(Q(OUTT(7), 4), 8, .45, slide=-1.0, dur=1.8)
+sham(Q(C(7, 30), 4), 7, .45, dur=1.8)
+snow = np.sort(rng.uniform(C(7, 40), OUTT(8) + .8, 26))                # 雪:高い琴をまばらに
+for i, x in enumerate(snow):
+    note(x, int(rng.choice([12, 13, 15, 17, 18, 20])), .20 + .10 * rng.random(), dur=2.5)
 
-# 区間8 蒲原→日本橋 朝之景:夜が明け、行列が歩きだす。明るく上る琴と、歩みの刻み
-run(c[7] + 1.0, c[7] + 2.6, [5, 7, 9, 10, 12, 14, 15], 0.6)
+# ==== 8 蒲原(雪の夜)→ 日本橋 ====
+beat(IN(8) - S16 * 16, C(8, 30), "O.......o.......", .5)
+for x, d, sl in ((2, 5, 0.0), (10, 8, -1.0), (18, 7, 0.0)):
+    sham(Q(IN(8), 4) + x * S16, d, .5, slide=sl, dur=1.8)
+place(hyoshigi(.9), Q(C(8, 24), 4), .3); place(hyoshigi(.8), Q(C(8, 24), 4) + S16 * 4, .3)
+kphrase(C(8, 36), [5, 7, 9, 10, 12, 14, 15, 17], 2, .55, .4)
+beat(C(8, 36), C(8, 68), "O...K...o...K.x.", .7, .4)
+hit = climax(C(8, 68), 4, 2)                                           # 朝日、行列が歩きだす
+voice("iyaa", hit - S16 * 2, .8, -.1)
 for d in (10, 14, 17):
-    note(c[7] + 2.8, d, 0.75, dur=4.0)                    # 朝日
-for tm, d in ((3.4, 15), (3.9, 14), (4.4, 12)):
-    note(c[7] + tm, d, 0.5)
+    note(hit, d, .75, dur=4.0)
+beat(hit + S16 * 4, IN(9), "O.x.K.x.o.x.K.xK", .75)
+sphrase(hit + S16 * 6, [10, 12, 10, 8, 10, 12, 13, 12, 10, 8, 10, None], 1, .5)
 
-# 区間9 日本橋→大はし:空が急に暗くなり、夕立。細かく降る雨のような琴
-note(c[8] + 1.2, 6, 0.6, bend=-1.0, dur=4.0)              # 空が暗くなる
-rain = c[8] + np.sort(rng.uniform(2.0, 5.0, 22))
-for i, tm in enumerate(rain):
-    note(tm, int(rng.choice([13, 14, 15, 16, 17])), 0.18 + 0.012 * i, dur=1.2)
+# ==== 9 日本橋(朝)→ 大はし ====
+beat(IN(9), C(9, 38), "O.x.K.x.o.x.K.xK", .75)
+kphrase(IN(9) + S16 * 4, [15, None, 14, 12, 14, None, 15, 17], 2, .5)
+sphrase(IN(9) + S16 * 12, [8, 10, 12, 10, 13, 12, 10, 8, 10, 12, 10, 8], 1, .5)
+hit = climax(C(9, 40), 3, 3)                                           # 空が暗くなり、夕立
+note(hit, 6, .7, bend=-1.0, dur=4.0)
+roll(hit + S16 * 4, IN(10), .22, .55)
 
-# 区間10 大はし→庄野 白雨:雨が強まり、人々が坂を駆ける。速く下る琴
-run(c[9] + 0.6, c[9] + 2.0, [17, 15, 14, 12, 10, 9, 7], 0.6)
-run(c[9] + 2.6, c[9] + 4.4, [7, 9, 10, 12, 10, 12, 14, 12, 14, 15], 0.6)
+# ==== 10 大はし(夕立)→ 庄野 ====
+hit = climax(IN(10), 4, 3)
+beat(hit + S16 * 6, OUTT(10), "O.xxK.xxo.xxK.xK", .9)
+roll(hit + S16 * 6, OUTT(10), .30, .38)
+sphrase(hit + S16 * 4, [8, 7, 5, 7, 8, 10, 8, 7, 8, 10, 12, 10, 13, 12, 10, 8, 10, 12, 13, 15], 1, .6, .2)
+kphrase(hit + S16 * 8, [17, 15, 14, 12, 10, 9, 7, 9, 10, 12], 2, .5)
+voice("sore", Q(C(10, 14), 4), .9, .1)                                 # 雨の坂を駆けだす
+beat(OUTT(10), IN(11), "O.KxK.xKo.oKKxKx", .95)
+for j, x in enumerate(np.arange(OUTT(10) + S16 * 2, IN(11) - .5, S16 * 12)):
+    k = [8, 10, 9, 11, 10][j % 5]
+    sphrase(x, [k, k + 2, k + 1, k + 3, k + 2, k + 4, k + 3, k + 1], 1, .6)
 
-# 区間11 庄野→山下白雨:雨雲が晴れ、黒い富士がそびえ、稲妻が走る
-run(c[10] + 0.8, c[10] + 2.3, [5, 7, 9, 10, 12, 14, 15, 17], 0.65)
+# ==== 11 庄野(風と雨)→ 山下白雨 ====
+beat(IN(11), C(11, 44), "O.KxK.xKo.oKKxKx", .95, .15)
+sphrase(IN(11) + S16 * 2, [12, 10, 8, 10, 12, 13, 12, 10, 13, 12, 10, 8, 7, 8, 10, 12], 1, .6)
+kphrase(OUTT(11), [5, 7, 9, 10, 12, 14, 15, 17], 2, .6, .4)
+hit = climax(C(11, 52), 5, 3)                                          # 黒い富士がそびえる
+voice("ha1", hit, .9, -.1)
 for d in (5, 9, 12, 15):
-    note(c[10] + 2.5, d, 0.85, dur=4.0)                   # 富士がそびえる
-note(c[10] + 3.7, 18, 0.7, bend=1.0)                      # 稲妻
+    note(hit, d, .85, dur=4.0)
+beat(hit + S16 * 8, IN(12), "O.....x.o...K.x.", .7)
 
-# 区間12 山下白雨→大波:川がふくらみ、大波へ。だんだん速く強く(区間1の始まりへ流れ込む)
-times = c[11] + 0.3 + np.cumsum(np.geomspace(0.5, 0.12, 14))
-for i, tm in enumerate(times):
-    if tm < T - 0.05:
-        note(tm, [2, 5, 7, 5, 7, 9, 7, 9, 10, 9, 10, 12, 10, 12][i], 0.35 + 0.04 * i)
-for tm in np.linspace(T - 1.2, T - 0.1, 6):
-    place(taiko(0.25 + 0.1 * (tm - T + 1.2)), tm)
-trem = np.arange(c[11] + 1.6, T - 0.06, 0.11)              # 速い刻み(だんだん強く)
-for i, tm in enumerate(trem):
-    sham(tm, [5, 5, 7, 5, 8, 7][i % 6] + (5 if i > len(trem) * 0.6 else 0),
-         0.3 + 0.6 * i / len(trem), dur=0.7)
-
-# ---- 太鼓のリズムと三味線の刻み(全体をダイナミックに) ----
-# 区間1 大波:冒頭から力強く。砕けるところで大太鼓の連打
-groove(c[0], c[1], "O.KoO.K.O.oKK.xK", 1.0)
-for tm in (1.9, 2.05, 2.2):
-    place(odaiko(1.0), c[0] + tm)
-sham_run(c[0] + 2.4, c[1], [10, 8, 10, 7, 10, 8, 12, 10, 8, 7, 8, 10, 12, 13, 12, 10, 8, 7, 5, 7], 0.6)
-# 区間2 赤富士→鳳凰:刻みを重ね、鳳凰が現れるところで大きく
-groove(c[1], c[2], "O.xKK.x.o.oKK.xK", 0.9)
-sham_run(c[1] + 0.2, c[1] + 1.55, [5, 7, 5, 8, 7, 5, 7, 8], 0.55)
-for tm in (2.6, 2.75):
-    place(odaiko(1.0), c[1] + tm)
-sham_run(c[1] + 3.0, c[2], [15, 13, 15, 12, 13, 10, 12, 10, 8, 10], 0.6)
-# 区間3 鳳凰→写楽:締太鼓がだんだん速くなり、見得で大太鼓と拍子木
-for i, tm in enumerate(c[2] + 0.2 + np.cumsum(np.geomspace(0.3, 0.07, 24))):
-    if tm < c[2] + 2.95:
-        place(shime(0.4 + 0.025 * i), tm, 0.25)
-place(odaiko(1.0), c[2] + 3.0); place(odaiko(1.0), c[2] + 3.25)
-place(hyoshigi(1.0), c[2] + 3.55, 0.3); place(hyoshigi(0.9), c[2] + 3.8, 0.3)  # 拍子木「チョン、チョン」
-# 区間4 写楽→北斎:静まるが、大太鼓の鼓動は残す
-groove(c[3], c[4], "O.xKK.x.o.xKK.xK", 0.85)
-sham_run(c[3] + 0.3, c[3] + 1.6, [12, 10, 8, 7, 5], 0.5)
-# 区間5 北斎→江尻:風。締太鼓の速い刻みと、三味線の速い駆け回り
-groove(c[4], c[5], "O.KxK.xKo.oKKxKx", 0.85)
-for start in (0.3, 1.6, 2.9):
-    k = int(rng.integers(8, 12))
-    sham_run(c[4] + start, c[4] + start + 0.95, [k, k + 2, k + 1, k + 3, k + 2, k + 4, k + 3, k + 1], 0.55)
-# 区間6 江尻→洗馬:日暮れ。ゆったりした大太鼓と、三味線の静かな節
-groove(c[5], c[6], "O.xKK.xKo.xKK.xK", 0.8)
-for tm, d, sl in ((0.9, 7, 0.0), (1.8, 8, 1.0), (3.2, 10, 0.0), (3.7, 8, -1.0)):
-    sham(c[5] + tm, d, 0.45, slide=sl, dur=1.6)
-# 区間7 洗馬→蒲原:雪の夜。太鼓はほとんど止め、三味線を静かに
-place(odaiko(0.6), c[6] + 0.2)
-groove(c[6], c[7], "O.......o...K...", 0.6)              # 雪の夜の静かな鼓動
-for tm, d, sl in ((1.2, 5, 0.0), (2.6, 8, -1.0), (4.0, 7, 0.0)):
-    sham(c[6] + tm, d, 0.5, slide=sl, dur=1.8)
-sham_run(c[6] + 1.6, c[6] + 2.5, [10, 8, 7, 8], 0.4)
-sham_run(c[6] + 3.0, c[6] + 3.9, [12, 10, 8, 10], 0.4)
-# 区間8 蒲原→日本橋:夜明けの旅立ち。拍子木が鳴り、行列の歩みの刻みが始まる
-place(hyoshigi(0.9), c[7] + 0.9, 0.3); place(hyoshigi(0.8), c[7] + 1.15, 0.3)
-groove(c[7] + 1.6, c[8], "O...K...o...K.x.", 0.7)
-sham_run(c[7] + 2.8, c[8], [10, 12, 10, 8, 10, 12, 13, 12, 10, 8], 0.5)
-# 区間9 日本橋→大はし:夕立。締太鼓の細かい刻みが雨のように強まる
-groove(c[8], c[8] + 1.8, "O...K...o...K.x.", 0.7)
-for i, tm in enumerate(np.arange(c[8] + 1.8, c[9], 0.09)):
-    place(shime(0.25 + 0.3 * (tm - c[8] - 1.8) / (c[9] - c[8] - 1.8)), tm, 0.2 * ((i % 2) * 2 - 1))
-place(odaiko(0.9), c[8] + 1.8)
-sham_run(c[8] + 2.0, c[9], [8, 7, 5, 7, 8, 10, 8, 7, 8, 10, 12, 10], 0.5)
-# 区間10 大はし→庄野:雨の坂を駆ける。速い太鼓と三味線の駆け回り
-groove(c[9], c[10], "O.KxK.xKo.oKKxKx", 0.9)
-for start in (0.4, 1.7, 3.0):
-    k = int(rng.integers(8, 12))
-    sham_run(c[9] + start, c[9] + start + 0.95, [k, k + 2, k + 1, k + 3, k + 2, k + 4, k + 3, k + 1], 0.6)
-# 区間11 庄野→山下白雨:富士が現れるところで大太鼓、稲妻で一撃
-groove(c[10], c[10] + 2.3, "O.xKK.x.o.oKK.xK", 0.85)
-sham_run(c[10] + 0.6, c[10] + 2.3, [5, 7, 8, 10, 12, 13, 15, 17], 0.6)
-for tm in (2.5, 2.65):
-    place(odaiko(1.0), c[10] + tm)
-for d in (5, 10, 12):
-    sham(c[10] + 3.7, d, 1.0, dur=1.6)                    # 稲妻
-groove(c[10] + 3.0, c[11], "O.xKK.x.o.xKK.xK", 0.8)
-# 区間12 山下白雨→大波:だんだん速く強く、大波へ流れ込む
-for i, tm in enumerate(c[11] + 0.1 + np.cumsum(np.geomspace(0.45, 0.06, 30))):
-    if tm < T - 0.05:
-        place(shime(0.35 + 0.02 * i), tm, 0.25)
-for tm in (c[11] + 1.0, c[11] + 2.0, c[11] + 2.6, c[11] + 3.1, c[11] + 3.5, T - 0.25):
-    place(odaiko(0.8), tm)
-
-# ---- 掛け声 ----
-voice("ha1", c[0] + 1.8, 1.0, -0.1)          # 大波が砕ける
-voice("iyaa", c[1] + 2.35, 0.9, 0.1)         # 鳳凰が現れる
-voice("nipponichi", c[2] + 4.05, 0.9, 0.25)  # 写楽の見得のあとに、大向こうから「日本一!」
-voice("sore", c[4] + 0.2, 0.9, -0.1)         # 江尻の風が起こる
-voice("iyaa", c[7] + 2.8, 0.8, -0.1)         # 日本橋の夜明け、行列が歩きだす
-voice("sore", c[9] + 0.4, 0.9, 0.1)          # 雨の坂を駆けだす
-voice("ha1", c[10] + 2.5, 0.9, -0.1)         # 黒い富士が現れる
-voice("ha2", c[11] + 2.0, 0.9, 0.1)          # 大波へ向けて盛り上がる途中
-voice("yoo", T - 1.45, 1.0, 0.0)             # 一周の終わりに「よーっ!」、そのまま最初の大波へ
-
-# ---- 静かだった場面も盛り上げる ----
-sham_run(c[3] + 1.7, c[4], [7, 8, 10, 8, 7, 5, 7, 8, 10, 12, 10, 8, 10, 12, 13, 12], 0.55)
-sham_run(c[5] + 0.3, c[6] - 0.1, [5, 7, 8, 7, 5, 7, 8, 10, 8, 7, 8, 10, 12, 10, 8, 10, 12, 13, 12, 10], 0.5)
-groove(c[11], T, "O.xKO.xKO.xKOxKx", 0.9, beats=9)
-
-# ---- 山場を大きく:「カカカッ」の連打のあとに大太鼓の連打 ----
-def climax(at, ka_n=4, don_n=3, gap=0.15):
-    for i in range(ka_n):                               # 山場の直前の「カカカッ」
-        place(ka(0.8 + 0.1 * i), at - (ka_n - i) * 0.07, -0.15)
-    for i in range(don_n):                              # 大太鼓の連打
-        place(odaiko(1.0), at + i * gap, -0.05 + 0.1 * (i % 2))
-
-
-climax(c[0] + 1.8, 4, 4)          # 大波が砕ける
-climax(c[1] + 2.6, 5, 3)          # 鳳凰が現れる
-climax(c[2] + 3.0, 6, 2, 0.25)    # 写楽の見得
-climax(c[4] + 0.2, 3, 2)          # 江尻の風が起こる
-climax(c[8] + 1.8, 3, 2)          # 夕立が降りだす
-climax(c[10] + 2.5, 5, 3)         # 黒い富士が現れる
-# 最後の盛り上がり:締太鼓の刻みに「カッ」を重ね、最後の1秒は大太鼓の連打で最初の大波へ
-for i, tm in enumerate(np.arange(T - 2.0, T - 0.05, 0.14)):
-    if i % 2:
-        place(ka(0.5 + 0.03 * i), tm, -0.15)
-for i, tm in enumerate(T - 1.0 + np.cumsum(np.geomspace(0.2, 0.07, 9)) - 0.2):
-    if tm < T - 0.03:
-        place(odaiko(0.6 + 0.05 * i), tm, -0.05 + 0.1 * (i % 2))
+# ==== 12 山下白雨(稲妻)→ 大波 ====
+for i, f in enumerate(SC["flash"][:2]):                                # 稲妻の光と同時に
+    x = f / FPS
+    place(odaiko(1.1), x); place(ka(1.0), x, -.2); place(ka(.8), x + .12, .2)
+    for d in (5, 10, 12):
+        sham(x, d, 1.0, dur=1.6)
+    note(x, 18, .7, bend=1.0)
+beat(SC["flash"][0] / FPS + S16 * 6, OUTT(12), "O...x...o...x.K.", .6)
+x = SC["flash"][2] / FPS                                               # いちばん大きな稲光で、海へ変わる
+beat(OUTT(12), x - S16 * 4, "O.xKK.x.o.oKK.xK", .75, .4)
+roll(OUTT(12) + .5, x - S16 * 2, .25, .7)
+hit = climax(x, 0, 4)
+voice("ha2", hit + S16 * 4, .9, .1)
+beat(hit + S16 * 8, T - S16 * 8, "O.xKO.xKO.xKOxKx", .8, .35)
+n = 24
+for i in range(n):                                                     # 大波へ。だんだん強く
+    note(T - (n - i) * S16 * 2, [2, 5, 7, 5, 7, 9, 7, 9, 10, 9, 10, 12][i % 12] + (5 if i >= 12 else 0), .35 + .025 * i)
+sphrase(T - 40 * S16, [5, 5, 7, 5, 8, 7, 8, 10, 7, 7, 8, 7, 10, 8, 10, 12, 8, 8, 10, 8, 12, 10, 12, 13, 10, 12, 13, 12, 15, 13, 15, 17, 15, 17, 15, 13, 15, 17, 18, 20],
+        1, .4, 1.0, .7)
+voice("yoo", T - 1.45, 1.0, 0.0)                                       # 「よーっ!」そのまま最初の大波へ
+for i in range(8):
+    place(odaiko(.45 + .05 * i), T - (8 - i) * S16, -.05 + .1 * (i % 2))
+    place(ka(.5 + .06 * i), T - (8 - i) * S16 + S16 / 2, -.15)
+voice("ha1", C(1, 44) - .06, 1.0, -.1)                                 # 大波が砕ける
+voice("iyaa", C(2, 62) - .25, .9, .1)                                  # 鳳凰が現れる
 
 # ---- 抑揚:山場以外を少し抑え、山場を大きく ----
 # 1周を「輪」として扱い、終わりの盛り上がりがそのまま始まりの大波へ続くようにする
 t_all = np.arange(L) / SR
-peaks = [(c[0] + 1.9, 1.6), (c[1] + 2.7, 1.1), (c[2] + 3.2, 0.9), (c[4] + 0.4, 0.8),
-         (c[7] + 2.8, 0.9), (c[9] + 1.5, 1.4), (c[10] + 2.7, 1.2), (T - 0.2, 2.2)]
+peaks = [(0.2, 2.0), (C(1, 46), 1.6), (C(2, 64), 1.6), (C(3, 73), 1.2), (C(5, 14), 1.2), (IN(6) + 1, 1.5), (C(8, 70), 1.3),
+         (IN(10) + 1.2, 2.4), (IN(11) + 1, 1.8), (C(11, 54), 1.3), (SC["flash"][0] / FPS, .8), (SC["flash"][1] / FPS, .8), (T - 1.0, 2.6)]
 lift = np.zeros(L)
 for at, width in peaks:
     dt = (t_all - at + T / 2) % T - T / 2              # 1周の輪の上での距離
     lift = np.maximum(lift, np.exp(-(dt / width) ** 2))
-buf *= 0.78 + 0.22 * lift
+buf *= 0.74 + 0.26 * lift
 
 # 低い持続音:レとラ。1周でちょうど整数回振動する高さにして、つなぎ目で位相がずれないようにする
 t = np.arange(L) / SR
@@ -458,6 +487,14 @@ ir /= np.sqrt(np.sum(ir ** 2))
 IR = np.fft.rfft(np.pad(ir, (0, L - len(ir))))
 wet = np.stack([np.fft.irfft(np.fft.rfft(ch) * IR, n=L) for ch in buf])
 mix = 0.9 * buf + 0.25 * wet
+
+# 大きい所と小さい所の差をなだらかにする(約1.5秒の平均の大きさを、輪として測る)
+win = int(1.5 * SR)
+pw = np.concatenate([(mix ** 2).mean(0)] * 3)
+cs = np.cumsum(np.concatenate([[0], pw]))
+mid = np.arange(L, 2 * L)
+level = np.sqrt((cs[mid + win // 2] - cs[mid - win // 2]) / win) + 1e-6
+mix *= (np.median(level) / level) ** 0.55
 
 # 音圧を上げる:いったんそろえてから、やわらかく頭を丸める(割れないように)
 mix /= np.max(np.abs(mix))
