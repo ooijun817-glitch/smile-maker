@@ -468,35 +468,64 @@ def under(k, f, near):
         (D / "12_o.gray").write_bytes(o.tobytes())
 
 
-def inks(k, n=7):
-    """摺りの版:絵を色ごとに分ける。0=紙の地、1=墨の線、2〜=明るい色から順に。全部を足すと1になる"""
+def inks(k=6):
+    """摺りの版(江尻):本来の摺りの順に、絵を七つへ分ける。全部を足すと1になる
+    0=紙の古び、1=輪郭の線、2=地の薄茶、3=草の緑、4=着物と幹の藍、5=笠の朱、6=空の赤いぼかし"""
     a = plate(k).astype(np.float32)
-    s = np.asarray(Image.fromarray(a.astype(np.uint8)).resize((657, 443), Image.BOX)).reshape(-1, 3).astype(np.float32)
-    paper = np.array([243, 229, 199], np.float32)
-    rng = np.random.default_rng(3)
-    c = s[rng.choice(len(s), n)].copy()
-    c[0], c[1] = paper * .96, (58, 60, 78)
-    for i in range(2, n):      # 互いに離れた色から始める
-        d = ((s[:, None] - c[None, :i]) ** 2).sum(-1).min(1)
-        c[i] = s[np.argsort(d)[int(len(s) * .985)]]
-    for _ in range(25):
-        lab = ((s[:, None] - c[None]) ** 2).sum(-1).argmin(1)
-        for i in range(1, n):
-            if (lab == i).any():
-                c[i] = s[lab == i].mean(0)
-    order = [0, 1 + int(np.argmin(c[1:].sum(1)))]
-    order += sorted([i for i in range(1, n) if i not in order], key=lambda i: -c[i].sum())
-    c = c[order]
-    soft = np.stack([np.asarray(Image.fromarray(a[..., i].astype(np.uint8)).filter(ImageFilter.GaussianBlur(.8))) for i in range(3)], -1).astype(np.float32)
-    d = np.stack([((soft - c[i]) ** 2).sum(-1) for i in range(n)], -1)
-    d -= d.min(-1, keepdims=True)
-    w = np.exp(-d / 420)
-    w /= w.sum(-1, keepdims=True)
-    u = np.floor(w * 255).astype(np.uint8)
-    top = w.argmax(-1)[..., None]
+    h, w = a.shape[:2]
+    im = Image.fromarray(a.astype(np.uint8)).filter(ImageFilter.GaussianBlur(.8))
+    c = np.asarray(im).astype(np.float32)
+    r, g, b = c[..., 0], c[..., 1], c[..., 2]
+    st = lambda lo, hi, x: (lambda y: y * y * (3 - 2 * y))(np.clip((x - lo) / (hi - lo), 0, 1))
+    lum = c @ np.array([.30, .55, .15], np.float32)
+    grey = Image.fromarray(lum.astype(np.uint8))
+    close = np.asarray(grey.filter(ImageFilter.MaxFilter(15)).filter(ImageFilter.MinFilter(15))).astype(np.float32)
+    v = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+    # 輪郭:まわりより暗い細い筋と、濃い面のふち
+    solid = Image.fromarray((st(118, 92, lum) * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(5))
+    core = np.asarray(solid.filter(ImageFilter.MinFilter(9)).filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255
+    ring = np.asarray(solid).astype(np.float32) / 255 * (1 - core)
+    # 色の面
+    red = st(38, 66, (r - g) + .25 * (r - b)) * st(105, 150, r)
+    sky = st(.235, .165, v)
+    warm = sky * st(8, 26, r - b)                                 # 空の赤みのある所(枝や題字の藍を除く)
+    line = np.clip(np.maximum(st(14, 34, close - lum) * st(190, 150, lum), ring), 0, 1) * (1 - red) * (1 - warm)
+    blue = np.maximum(st(4, 22, b - r), st(118, 88, lum))
+    green = st(-14, 2, g - r)
+    dens = -np.log((lum + 1) / 256)
+    base = np.median(dens[int(.24 * h):int(.32 * h)])
+    bok = warm * np.clip(1 - base * 1.06 / np.maximum(dens, 1e-3), 0, 1)       # 地より濃い分だけが、空の赤いぼかし
+    left = 1 - line
+    out = [None, line]
+    parts = {}
+    for name, m in (("sky", bok), ("red", red * (1 - sky)), ("blue", blue * (1 - warm)), ("green", green)):
+        parts[name] = left * m
+        left = left * (1 - m)
+    out += [left * .80, parts["green"], parts["blue"], parts["red"], parts["sky"]]
+    out[0] = left * .20
+    q = np.stack(out, -1)
+    u = np.floor(q / q.sum(-1, keepdims=True) * 255).astype(np.uint8)
+    top = q.argmax(-1)[..., None]
     np.put_along_axis(u, top, np.take_along_axis(u, top, -1) + (255 - u.astype(np.int32).sum(-1, keepdims=True)).astype(np.uint8), -1)
     (D / f"{k:02d}_w.u8").write_bytes(u.tobytes())
-    print("版の色", c.astype(int).tolist())
+    print("版の広さ", (q.mean((0, 1)) * 100).round(1).tolist())
+
+
+def spears(k=9):
+    """日本橋の毛槍の頭を、空の切れはしが付かないように切り抜き直す(せり上がるときに四角い跡が出ないように)"""
+    f = np.fromfile(D / f"{k:02d}_f.gray", np.uint8)
+    a = plate(k).astype(np.float32)
+    h, w = a.shape[:2]
+    f = f.reshape(h, w).copy()
+    b = np.fromfile(D / f"{k:02d}_b.rgb", np.uint8).reshape(h, w, 3).astype(np.float32)
+    y1 = int(.0935 * h)
+    for u in (.4555, .592):
+        x0, x1 = int((u - .036) * w), int((u + .036) * w)
+        d = np.abs(a[:y1, x0:x1] - b[:y1, x0:x1]).max(-1)
+        m = Image.fromarray(((d > 26) * 255).astype(np.uint8)).filter(ImageFilter.MedianFilter(5))
+        m = m.filter(ImageFilter.MaxFilter(21)).filter(ImageFilter.MinFilter(21)).filter(ImageFilter.GaussianBlur(1.4))
+        f[:y1, x0:x1] = np.minimum(f[:y1, x0:x1], np.asarray(m))
+    (D / f"{k:02d}_f.gray").write_bytes(f.tobytes())
 
 
 def main():
@@ -504,6 +533,8 @@ def main():
         f, b, near = layer(k)
         (D / f"{k:02d}_f.gray").write_bytes((soften(f) * SOFT.get(k, 1)).astype(np.uint8).tobytes())
         (D / f"{k:02d}_b.rgb").write_bytes(np.clip(b, 0, 255).astype(np.uint8).tobytes())
+        if k == 9:
+            spears()
         if near is not None:
             (D / f"{k:02d}_n.gray").write_bytes(soften(near).tobytes())
         under(k, f, near)

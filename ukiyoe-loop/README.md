@@ -84,6 +84,7 @@ gcc -O3 -shared -fPIC -o work/bin/string.so tools/sound/string.c -lm
 python3 tools/smooth_motion.py plan && python3 tools/smooth_motion.py fill   # AI 動画のカクつきを直す
 python3 tools/render/build.py clean
 python3 tools/render/make_plates.py          # 原画の準備
+python3 tools/render/wide_ohashi.py          # 大はしの両わきを描き足す(build.py clean のあと)
 python3 tools/render/new_sources.py          # 黒地の鳳凰と、大きい北斎肖像
 python3 tools/render/crisp.py 3 5            # 線を立て、和紙の目を重ねる
 python3 tools/render/make_layers.py          # 手前と奥に切り分ける

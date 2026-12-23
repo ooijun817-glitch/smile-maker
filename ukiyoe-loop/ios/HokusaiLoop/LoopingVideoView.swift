@@ -28,6 +28,7 @@ final class PlayerUIView: UIView {
     private var music: AVAudioPlayer?
     private var loopObservation: NSKeyValueObservation?
     private var activeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
     private var startNumber = 0
 
     init(videoURL: URL?, musicURL: URL?) {
@@ -66,6 +67,17 @@ final class PlayerUIView: UIView {
         ) { [weak self] _ in
             self?.startTogether()
         }
+
+        // 電話やタイマーの音で止められたあと、画面が開いたままなら、終わったところで流し直す。
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard type == AVAudioSession.InterruptionType.ended.rawValue,
+                  UIApplication.shared.applicationState == .active else { return }
+            try? AVAudioSession.sharedInstance().setActive(true)
+            self?.startTogether()
+        }
     }
 
     /// 絵を最初から流し、絵が動き出した瞬間に音楽を合わせて鳴らす。
@@ -84,7 +96,8 @@ final class PlayerUIView: UIView {
             // 待っているあいだに最初から流し直していたら、古いほうは何もしない
             guard let self, number == self.startNumber, let music = self.music else { return }
             let video = self.player.currentTime().seconds
-            if self.player.timeControlStatus == .playing, video.isFinite, video > 0.03 {
+            // 1秒より先なら、まだ巻き戻しの途中(前の位置のまま)なので待つ
+            if self.player.timeControlStatus == .playing, video.isFinite, video > 0.03, video < 1.0 {
                 music.currentTime = video
                 music.play()
             } else {
@@ -114,6 +127,9 @@ final class PlayerUIView: UIView {
     deinit {
         if let activeObserver {
             NotificationCenter.default.removeObserver(activeObserver)
+        }
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
         }
     }
 }
