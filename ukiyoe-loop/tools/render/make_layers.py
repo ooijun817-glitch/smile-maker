@@ -519,6 +519,12 @@ def spears(k=9):
     f = f.reshape(h, w).copy()
     b = np.fromfile(D / f"{k:02d}_b.rgb", np.uint8).reshape(h, w, 3).astype(np.float32)
     y1 = int(.0935 * h)
+    clean, y2 = b.copy(), int(.115 * h)
+    for u in (.4555, .592):                       # 毛槍の下の空は、すぐ右の空から写す(空の色は横に帯で続くので合う)
+        x0, x1, dx = int((u - .040) * w), int((u + .034) * w), int(.071 * w)
+        m = np.minimum(np.clip(np.minimum(np.arange(x1 - x0), np.arange(x1 - x0)[::-1]) / 10, 0, 1)[None], np.clip((y2 - np.arange(y2)) / 40, 0, 1)[:, None])[..., None]
+        clean[:y2, x0:x1] = b[:y2, x0:x1] * (1 - m) + b[:y2, x0 + dx:x1 + dx] * m
+    (D / f"{k:02d}_b.rgb").write_bytes(clean.astype(np.uint8).tobytes())
     for u in (.4555, .592):
         x0, x1 = int((u - .036) * w), int((u + .036) * w)
         d = np.abs(a[:y1, x0:x1] - b[:y1, x0:x1]).max(-1)
