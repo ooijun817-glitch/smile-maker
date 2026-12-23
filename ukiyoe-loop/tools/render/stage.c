@@ -1,6 +1,6 @@
 // 浮世絵の舞台。演出表(director.py が作る score.f32)を読み、1コマずつ描いて標準出力に出す。
 // 使い方: stage 演出表 最初の行 終わりの行 原画のフォルダ < AI動画の生データ(2628x1770) > 出力の生データ
-// 組み立て: gcc -O3 -march=native -ffast-math -w [-DDIV=3] -o work/bin/stage tools/render/stage.c -lm
+// 組み立て: gcc -O3 -march=native -ffast-math -w -ftrivial-auto-var-init=zero [-DDIV=3] -o work/bin/stage tools/render/stage.c -lm
 // DIV は下見用の縮小(3 なら縦横3分の1)。
 #include <stdio.h>
 #include "flow.h"
@@ -22,7 +22,7 @@ typedef unsigned char u8;
 
 // ───────── 演出表 ─────────
 enum { K, AI, WS, CX, CY, Z, RL, T, E, LT, KF, KN, FDX, FDY, FRT, FSC, P0, P1, P2, P3, SX0, SY0, SZ0, SC_N };  // 場面1つぶん
-enum { G_FX = SC_N * 2, G_N, G_GT, G_RAIN, G_RSL, G_SNOW, G_WIND, G_SPRAY, G_GOLD, G_FLASH, G_BLUR, COLS };
+enum { G_FX = SC_N * 2, G_N, G_GT, G_RAIN, G_RSL, G_SNOW, G_WIND, G_SPRAY, G_GOLD, G_FLASH, G_BLUR, G_LID, G_SHEET, G_SWX, COLS };
 static float *R; static int NR;
 #define ROW(n) (R + (size_t)(((n) % NR + NR) % NR) * COLS)
 
@@ -67,12 +67,12 @@ static inline void disp(int k, int lay, float u, float v, const float *m, float 
     case 1: if (lay) { float w = 2 * PI * bt / 8, r = m[0], q = m[1];
         // 大波は根もとから立ち上がり、前へのしかかる。手前のうねりは逆の拍で持ち上がる
         float up = clampf((.80f - v) / .7f, 0, 1), fr = 1 - r;
-        a += r * up * (.013f * sinf(w - .6f) + .006f * sinf(2 * w + u * 5)); b -= r * up * (.017f * sinf(w) + .004f * sinf(2 * w - u * 6));
-        a += q * (.010f * sinf(w - 1.1f) + .003f * sinf(3 * w)); b += q * (.012f * sinf(w - 1.4f) + .0035f * sinf(3 * w + u * 20));
-        b += fr * ss(.55f, .9f, v) * (.011f * sinf(w + 2.4f - u * 5)); a += fr * ss(.55f, .9f, v) * .008f * cosf(w + 2.4f - u * 5);
+        a += r * up * (.020f * sinf(w - .6f) + .009f * sinf(2 * w + u * 5)); b -= r * up * (.025f * sinf(w) + .006f * sinf(2 * w - u * 6));
+        a += q * (.015f * sinf(w - 1.1f) + .004f * sinf(3 * w)); b += q * (.018f * sinf(w - 1.4f) + .0035f * sinf(3 * w + u * 20));
+        b += fr * ss(.55f, .9f, v) * (.017f * sinf(w + 2.4f - u * 5)); a += fr * ss(.55f, .9f, v) * .012f * cosf(w + 2.4f - u * 5);
         a += .0011f * sinf(w * 6 + u * 60 + v * 31) * r; b += .0011f * cosf(w * 5 + u * 41 - v * 57) * r; } break;
     case 2: if (!lay) { float row = v * 16; a = s[P0] * (.55f + .75f * vn(row, 3, 5)) * ss(.72f, .45f, v) + s[P0] * .35f; b = .0010f * sinf(t * 1.3f + u * 22); } break;
-    case 3: { float dx = u - .555f, dy = (v - .38f) * ASP, r = sqrtf(dx * dx + dy * dy); float w = sinf(2 * PI * bt / 4 - r * 14); a = dx * w * .030f + .0018f * sinf(t * 3.1f + v * 30) * ss(.1f, .4f, r); b = dy / ASP * w * .030f + .0022f * sinf(t * 2.7f + u * 26) * ss(.1f, .4f, r); break; }
+    case 3: { float dx = u - .555f, dy = (v - .38f) * ASP, r = sqrtf(dx * dx + dy * dy); float w = sinf(2 * PI * bt / 4 - r * 14); w = w * .040f + s[P2] * (.5f + .5f * sinf(r * 22 - 1.2f)) * .060f; a = dx * w + .0018f * sinf(t * 3.1f + v * 30) * ss(.1f, .4f, r); b = dy / ASP * w + .0022f * sinf(t * 2.7f + u * 26) * ss(.1f, .4f, r); break; }
     case 4: if (lay) { // 見得:首を切り、手をひらく。P0=首の角度 P1=手のひらき P2=息
         float hd = ss(.66f, .44f, v + (u - .55f) * .3f) * ss(.36f, .46f, u), x = u - .515f, y = (v - .52f) * ASP; a = hd * (-y * s[P0]) + hd * s[P0] * .02f; b = hd * (x * s[P0]) / ASP;
         float hl = hump(u, .385f, .062f) * hump(v, .845f, .12f), hr = hump(u, .575f, .055f) * hump(v, .88f, .10f); a += hl * (u - .36f) * s[P1] + hr * (u - .555f) * s[P1]; b += hl * (v - .88f) * s[P1] + hr * (v - .90f) * s[P1];
@@ -84,6 +84,8 @@ static inline void disp(int k, int lay, float u, float v, const float *m, float 
     case 7: if (lay == 1) { float up = ss(.56f, .05f, v), sw = sinf(2 * PI * bt / 8 - u * 4) * .7f + sinf(2 * PI * bt / 4 - u * 9) * .3f; a = up * (.013f * sw + .0016f * sinf(t * 5 + v * 60 + u * 30)); b = up * .0025f * sinf(t * 2.7f + u * 25);
         a += m[1] * (.0030f * sinf(v * 150 - t * 3.4f + 3 * vn(u * 9, v * 30, 1))); b += m[1] * .0030f * sinf(t * 1.8f + u * 3); }
       else if (lay == 2) { a = s[P0]; b = s[P1] + .0035f * sinf(2 * PI * bt / 4 + u * 3); } break;
+    case 8: { static const float who[3][5] = {{.362f, .800f, .042f, .115f, 0}, {.728f, .775f, .026f, .080f, 1.57f}, {.778f, .705f, .026f, .085f, .6f}}; for (int i = 0; i < 3; i++) { const float *q = who[i]; float h = hump(u, q[0], q[2]) * hump(v, q[1], q[3]), w = PI * bt + q[4], up = ss(q[1] + q[3], q[1] - q[3], v); b -= h * .0085f * fabsf(sinf(w)) * (.35f + .65f * up); a += h * .0060f * sinf(w) * up; }
+        float tr = ss(.10f, .02f, u) * ss(.0f, .3f, v) + ss(.90f, .97f, u) * ss(.30f, .42f, v) * ss(.68f, .55f, v); a += tr * .0030f * sinf(2 * PI * bt / 4 + v * 9); } break;
     case 9: if (lay == 1) { // 行列は拍に合わせて歩みを踏む
         float w = 2 * PI * bt, c = ss(.36f, .44f, v) * ss(.80f, .70f, v) * ss(.37f, .42f, u) * ss(.71f, .66f, u), f = ss(.56f, .64f, v) * ss(.135f, .18f, u) * ss(.60f, .55f, u);
         b = -c * .0060f * fabsf(sinf(w / 2 + (u > .56f ? 1.57f : 0))) - f * .0050f * fabsf(sinf(w / 2 + floorf(u * 12) * 0 + u * 9)); a = c * .0022f * sinf(w / 2) + f * .0032f * sinf(w / 2 + u * 9);
@@ -100,23 +102,23 @@ static inline void look(const Src *r, float u, float v, float wl, float *s) { fl
   if (wl > 0) { if (r->lod < 1) cub(p->small, SW, SH, u * SW - .5f, v * SH - .5f, s); if (r->lod > 0) { cub(p->big, p->w, p->h, u * p->w - .5f, v * p->h - .5f, q); for (int i = 0; i < 3; i++) s[i] += (q[i] - s[i]) * r->lod; } }
   if (wl < 1) { float g[3]; cub(r->A, SW, SH, u * SW - .5f, v * SH - .5f, g); if (r->fr > .02f) { cub(r->B, SW, SH, u * SW - .5f, v * SH - .5f, q); for (int i = 0; i < 3; i++) g[i] += (q[i] - g[i]) * r->fr; } for (int i = 0; i < 3; i++) s[i] = g[i] + (s[i] - g[i]) * wl; } }
 
+// 夜のとばり:藍を一度、重ね摺りしたように沈める
+static inline void night(float *c, float a) { if (a <= 0) return; float l = (c[0] * .3f + c[1] * .59f + c[2] * .11f) / 255; const float k1[3] = {.40f, .50f, .72f}; for (int i = 0; i < 3; i++) c[i] *= mix(1, k1[i] + .10f * l, a); }
 // ───────── 波の書き割り(山下白雨 → 大波) ─────────
 static Plate *Q12; static const float *ROWG;
 // 大波を横につなぐ。次の波の背が、手前の波の裾にかぶさる(境目には墨の輪郭線を引く)
-static float surge(float u, float v, float n, float *q) {
-  const float L = .890f; float vv = v + .010f * sinf(u * 12 + n * .09f), wrap = 0; if (vv > 1) { wrap = 1; vv = .80f + fmodf(vv - 1, .20f); }
-  for (int j = 0; j < 2; j++) { float uu = u - (floorf(u / L) - j) * L; if (uu > 1) return 0; float m = wrap ? 1 : g1(P[1].f, uu, vv);
-    if (j == 0) { float vq = v > 1 ? 1 : v, c = vq < .412f ? (vq < .33f ? 0 : (.412f - vq) * 1.33f) : (.006f * sinf(v * 31) + .006f) * ss(.412f, .47f, vq), d = uu - c; if (d < 0) continue; if (vq > .40f && d < .0032f && m > .5f) { q[0] = 34; q[1] = 58; q[2] = 104; return 1; } }
-    if (m <= 0) { if (j == 0 && uu < 1 - L + .004f) continue; return 0; } b3(P[1].small, uu, vv, q); return m; }
-  return 0; }
+static float surge(float u, float v, float n, float *q) {  // 大波の両端を鏡のように折り返す。となりの波と、線も色もそのままつながる
+  float vv = v + .010f * sinf(u * 12 + n * .09f), uu = .79f * mir((u + .004f * sinf(v * 17 + n * .07f)) / .79f); if (vv > 1) vv = 1 - fminf(vv - 1, .95f) * .55f; float m = g1(P[1].f, uu, vv); if (m <= 0) return 0; b3(P[1].small, uu, vv, q);
+  if (v > .95f) { float q2[3], w = ss(.96f, 1.03f, v + .012f * sinf(u * 40)), u2 = .79f * mir((u + .33f) / .79f), v2 = .90f - .30f * fabsf(sinf((v - .95f) * 2.6f)); b3(P[1].small, u2, v2, q2); for (int i = 0; i < 3; i++) q[i] = mix(q[i], q2[i], w); }  // 絵の下の先は、別の所の波をにじませて足す
+  return m; }
 static void theatre(float gu, float gv, float *s) {  // s = 大波の空。そこへ黒い富士と、せり上がる波を重ねる
   float n = ROWG[G_N], u, v, q[3];
   // 富士:だんだん小さくなって、波の向こうの小さな富士になる
   const float *A = ROWG, *Bc = ROWG + SC_N; float sc0 = A[Z] / Bc[Z] * (1 + A[KF]), z = ss(0, 7.6f * BEAT, n), sc = expf(mix(logf(sc0), logf(.108f), z)), a = 1 - ss(8.0f * BEAT, 9.4f * BEAT, n);
   float tx = mix(Bc[CX] + (.5f + .208f / (1 / (1 + A[KF])) - A[CX]) * A[Z] / Bc[Z], .6362f, z), ty = mix(Bc[CY] + (.4f + (.088f - .4f) * (1 + A[KF]) - A[CY]) * A[Z] / Bc[Z], .6455f, powf(z, 1.15f));
-  float w = 1 - ss(0, 2.8f * BEAT, n); w = clampf(w * 1.7f - .7f * (1 - gv), 0, 1); if (w > 0) { u = A[CX] + (gu - Bc[CX]) * Bc[Z] / A[Z]; v = A[CY] + (gv - Bc[CY]) * Bc[Z] / A[Z]; u -= A[P1] * (.6f + .5f * vn(v * 9, 2, 6)) * ss(.62f, .3f, v) + .0022f * sinf(A[T] * 2 + u * 40 + v * 30); u = mir(u); v = clampf(v, 0, 1); float h = ss(0, .25f, g1(Q12->f, u, v)), q2[3]; b3(Q12->small, u, v, q); b3(Q12->b, u, v, q2); for (int i = 0; i < 3; i++) s[i] += (mix(q[i], q2[i], h) - s[i]) * w; }
+  float w = 1 - ss(0, 2.8f * BEAT, n); w = clampf(w * 1.7f - .7f * (1 - gv), 0, 1); if (w > 0) { u = A[CX] + (gu - Bc[CX]) * Bc[Z] / A[Z]; v = A[CY] + (gv - Bc[CY]) * Bc[Z] / A[Z]; u -= A[P1] * (.6f + .5f * vn(v * 9, 2, 6)) * ss(.62f, .3f, v) + .0022f * sinf(A[T] * 2 + u * 40 + v * 30); u = mir(u); v = clampf(v, 0, 1); float h = ss(0, .25f, g1(Q12->f, u, v)), q2[3]; b3(Q12->small, u, v, q); b3(Q12->b, u, v, q2); for (int i = 0; i < 3; i++) q[i] = mix(q[i], q2[i], h); night(q, A[P2] * .80f); for (int i = 0; i < 3; i++) s[i] += (q[i] - s[i]) * w; }
   if (a > 0) { u = .708f + (gu - tx) / sc; v = .088f + (gv - ty) / sc; float vv = v; if (u > 1) { vv = v - (u - 1) * 1.05f; u = 1 - (u - 1) * .05f; } else if (u < 0) { vv = v + u * .60f; u = -u * .05f; }
-    if (vv < 1.6f) { vv = vv > .985f ? .97f - fmodf(vv - .985f, .2f) * .3f : vv; float m = g1(Q12->f, u, vv); if (v < .36f && u < .125f) m = 0; if (m > 0) { { float q2[3], h = ss(0, 1.6f * BEAT, n); b3(Q12->small, u, vv, q); b3(Q12->q, u, vv, q2); for (int i = 0; i < 3; i++) q[i] = mix(q[i], q2[i], h); } float fog = z * .30f; for (int i = 0; i < 3; i++) s[i] += (mix(q[i], (float[]){150, 152, 150}[i], fog) - s[i]) * m * a; } } }
+    if (vv < 1.6f) { vv = vv > .985f ? .97f - fmodf(vv - .985f, .2f) * .3f : vv; float m = g1(Q12->f, u, vv); if (v < .36f && u < .125f) m = 0; if (m > 0) { { float q2[3], h = ss(0, 1.6f * BEAT, n); b3(Q12->small, u, vv, q); b3(Q12->q, u, vv, q2); for (int i = 0; i < 3; i++) q[i] = mix(q[i], q2[i], h); night(q, A[P2] * .95f); } float flat = ss(.17f, .02f, .5f + ((gu - tx) / sc + .208f)) * ss(.0f, .10f, vv - .62f + .5f * u); if (flat > 0) { float qf[3]; b3(Q12->q, .185f, clampf(vv, .66f, .97f), qf); night(qf, A[P2] * .95f); for (int i = 0; i < 3; i++) q[i] = mix(q[i], qf[i], flat); } float fog = z * .30f; for (int i = 0; i < 3; i++) s[i] += (mix(q[i], (float[]){150, 152, 150}[i], fog) - s[i]) * m * a; } } }
   // 奥から順に3段の波。歌舞伎の波布のように、拍ごとにせり上がり、行きちがう
   static const struct { float t0, sc, x, y, flip, hue, t1; } wv[3] = {{1, .66f, .78f, .58f, 1, .40f, 8.0f}, {3, .95f, .34f, .56f, 0, .20f, 8.8f}, {5, 1.25f, .60f, .60f, 1, .06f, 9.6f}};
   for (int i = 0; i < 3; i++) { float b = n / BEAT - wv[i].t0; if (b < 0) continue; float rise = outx(b / 1.6f) + .05f * spring(b - .9f, .55f, 1.1f), sink = inx((n / BEAT - wv[i].t1) / 2.2f); float y = wv[i].y + (1 - rise) * .95f + sink * 1.1f + .018f * sinf(2 * PI * n / BEAT / 4 + i * 2), x = wv[i].x + .05f * sinf(2 * PI * n / BEAT / 8 + i * 1.7f) + (i & 1 ? .05f : -.05f) * b * .35f;
@@ -129,6 +131,8 @@ static inline float brush(float s, float r, float head, float dry0, int seed) { 
   float ed = .93f + .05f * sinf(s * 11 + (r > 0 ? 2 : 0) + seed) + .025f * vn(s * 160, r > 0, seed + 2); float a = ss(ed + .02f, ed - .03f, fabsf(r));
   float dry = ss(dry0, 1.02f, s) * 1.05f + .10f * ss(.6f, 1, fabsf(r)), wb = r + .02f * sinf(s * 9 + r * 4), st = .50f * vn(wb * 34, s * 1.1f, seed + 3) + .32f * vn(wb * 83, s * 1.7f + 7, seed + 4) + .18f * vn(wb * 30, s * 38, seed + 5); float wet = 1 - .13f * vn(wb * 26, s * 5, seed + 6) - .07f * vn(wb * 90, s * 9, seed + 8); return a * ss(dry * .90f - .10f, dry * .90f + .05f, st) * wet; }
 
+// 藍摺:北斎の時代にもあった、藍一色の富士
+static inline void aizuri(const float *c, float *o) { float l = clampf((c[0] * .36f + c[1] * .50f + c[2] * .14f) / 232, 0, 1); l = l * l * (3 - 2 * l) * .55f + l * .45f; static const float a[4][3] = {{18, 26, 56}, {36, 66, 112}, {104, 142, 176}, {222, 226, 212}}; float x = l * 3; int i = x; if (i > 2) i = 2; x -= i; for (int j = 0; j < 3; j++) o[j] = mix(a[i][j], a[i + 1][j], x); }
 // ───────── 場面を1つ描く ─────────
 static int depth10; 
 static void scene(const float *s, const float *g, int keep, float *out, int hook) {
@@ -140,9 +144,9 @@ static void scene(const float *s, const float *g, int keep, float *out, int hook
   float vx = k == 9 ? .515f : k == 6 ? .72f : k == 7 ? .585f : k == 1 ? .60f : .5f, vy = k == 9 ? .34f : k == 6 ? .40f : k == 7 ? .40f : k == 1 ? .60f : .4f;  // 奥行きの消える点
   float gl = g[G_FLASH];
   for (int y = 0; y < H; y++) { float py = ((y + .5f) / H - .5f) * ASP; float *o = out + (size_t)y * W * 3;
-    for (int x = 0; x < W; x++, o += 3) { float px = (x + .5f) / W - .5f, m[3], du, dv, q[3], c[3] = {0, 0, 0};
+    for (int x = 0; x < W; x++, o += 3) { float px = (x + .5f) / W - .5f, m[3] = {0, 0, 0}, du, dv, q[3], c[3] = {0, 0, 0};
       float zz = z, ox = cx, oy = cy; float wl = ws;
-      float gu = cx + (px * cr - py * sr) / z, gv = cy + (px * sr + py * cr) / z / ASP, u, v;
+      float gu = cx + (px * cr - py * sr) / z, gv = cy + (px * sr + py * cr) / z / ASP, u = gu, v = gv;
       if (k == 10) { // 大はし:原画だけは別のカメラ。雨の筋のかたちに入れ替わる
         u = s[SX0] + (px * cr - py * sr) / s[SZ0]; v = s[SY0] + (px * sr + py * cr) / s[SZ0] / ASP; msk(p->m, u, v, m); float d = 1 + .03f * e * (m[2] - .5f);
         u = .5f + (u - .5f) / d; v = s[SY0] + (v - s[SY0]) / d; float br = m[2] * ss(.50f, .62f, v); v += br * e * .0010f * sinf(bt * PI);
@@ -150,7 +154,7 @@ static void scene(const float *s, const float *g, int keep, float *out, int hook
         if (wl > 0) look(&src, u, v, 1, c); if (wl < 1) { look(&src, gu, gv, 0, q); for (int i = 0; i < 3; i++) c[i] = q[i] + (c[i] - q[i]) * wl; }
         u = gu; v = gv; }
       else {
-        float fa = 0, na = 0, fu = gu, fv = gv, fm[3], nu, nv;
+        float fa = 0, na = 0, fu = gu, fv = gv, fm[3] = {0, 0, 0}, nu = 0, nv = 0;
         if (p->n) { nu = vx + (gu - vx) / (1 + kn); nv = vy + (gv - vy) / (1 + kn); msk(p->m, nu, nv, m); disp(k, 2, nu, nv, m, t, bt, e, s, &du, &dv); nu -= du; nv -= dv; if (nu >= 0 && nu <= 1 && nv >= 0 && nv <= 1) na = g1(p->n, nu, nv); }
         if (na < .996f) { if (p->f) { // 手前の層(消える点から離れるほど大きくずれる)
             float X = gu - vx - s[FDX], Y = (gv - vy) * ASP - s[FDY]; if (fr) { float a = X - (.30f - vx), b = Y - (1.05f - vy) * ASP; X = a * fcr + b * fsr + (.30f - vx); Y = -a * fsr + b * fcr + (1.05f - vy) * ASP; }
@@ -160,7 +164,7 @@ static void scene(const float *s, const float *g, int keep, float *out, int hook
             u = gu; v = gv; msk(p->m, u, v, m); if (!p->f) { float d = 1 + .055f * e * (m[2] - .5f) * (z - 1.f) / (.12f + fabsf(z - 1.f)); u = cx + (gu - cx) / d; v = cy + (gv - cy) / d; msk(p->m, u, v, m); }
             disp(k, 0, u, v, m, t, bt, e, s, &du, &dv); u -= du; v -= dv; float mu = mir(u), mv = clampf(v, 0, 1);
             if (p->f) { float hole = g1(p->f, mu, mv); // 手前に隠れていた所は、描き足した絵を使う
-              float hw = hole; if (hw < .02f) { float r = 4.f / SW; hw = fmaxf(fmaxf(g1(p->f, mu + r, mv), g1(p->f, mu - r, mv)), fmaxf(g1(p->f, mu, mv + r), g1(p->f, mu, mv - r))); } hw = ss(0, .25f, hw); if (k == 4) hw = fmaxf(hw, ss(.690f, .694f, mu)); hw *= ss(0, 1, wl);
+              float hw = hole; if (hw < .02f) { float r = 4.f / SW; hw = fmaxf(fmaxf(g1(p->f, mu + r, mv), g1(p->f, mu - r, mv)), fmaxf(g1(p->f, mu, mv + r), g1(p->f, mu, mv - r))); } hw = ss(0, .25f, hw); if (k == 4) hw = fmaxf(hw, ss(.688f, .712f, mu)); if (k == 5) hw = 1; hw *= ss(0, 1, wl);
               if (hw < 1) look(&src, mu, mv, wl, c); if (hw > 0) { b3(p->b, mu, mv, q); for (int i = 0; i < 3; i++) c[i] += (q[i] - c[i]) * hw; } }
             else look(&src, mu, mv, wl, c);
             if (k == 5 && s[P0] > 0) { // 円相
@@ -174,8 +178,18 @@ static void scene(const float *s, const float *g, int keep, float *out, int hook
           if (fa > .004f) { float f[3]; look(&src, clampf(hook ? fu : mir(fu), 0, 1), fv, wl, f); if (p->q && (k == 7 || k == 12)) { b3(p->q, fu, fv, q); float h; if (k == 7) h = p->n ? ss(0, .3f, fmaxf(g1(p->n, fu, fv), fmaxf(g1(p->n, fu + .0018f, fv), g1(p->n, fu - .0018f, fv)))) * ss(0, .06f, e) : 0;
                 else { float od = g1(p->o, fu, fv); h = od > .002f ? ss(s[P0] - .012f, s[P0] + .004f, od) : 0; } for (int i = 0; i < 3; i++) f[i] += (q[i] - f[i]) * h; }
             for (int i = 0; i < 3; i++) c[i] += (f[i] - c[i]) * fa; } u = fa > .5f ? fu : u; v = fa > .5f ? fv : v; memcpy(m, fa > .5f ? fm : m, sizeof m); }
-        if (na > .004f) { float f[3]; look(&src, clampf(nu, 0, 1), clampf(nv, 0, 1), wl, f); if (k == 9) { float sh = 1 - .16f * kn; for (int i = 0; i < 3; i++) f[i] *= sh; } for (int i = 0; i < 3; i++) c[i] += (f[i] - c[i]) * na; }
+        if (k == 7 && s[P2] > 0) { float du1 = u - .583f - .010f * sinf(v * 31 + t * 1.1f), wv = .030f + .30f * (v - .58f), wat = ss(12, 40, c[2] - c[0]) * ss(.555f, .60f, v), rp = vn(u * 42 + 1.3f * sinf(t * .9f + v * 40), v * 210 - t * 1.6f, 17), w1 = wat * expf(-du1 * du1 / (wv * wv)) * ss(.46f, .72f, rp) * s[P2]; night(c, s[P2]); c[0] += (255 - c[0]) * w1 * .92f; c[1] += (232 - c[1]) * w1 * .88f; c[2] += (176 - c[2]) * w1 * .75f; }
+        if (na > .004f) { float f[3]; look(&src, clampf(nu, 0, 1), clampf(nv, 0, 1), wl, f); if (k == 9) { float sh = 1 - .16f * kn; for (int i = 0; i < 3; i++) f[i] *= sh; } if (k == 7) night(f, s[P2]); for (int i = 0; i < 3; i++) c[i] += (f[i] - c[i]) * na; }
         // 光
+        if (k == 2 && s[P2] > 0) { float U = fa > .5f ? fu : gu, V = fa > .5f ? fv : gv, nz = .6f * vn(U * 14, V * 10, 33) + .4f * vn(U * 240, V * 160, 34), am = ss(0, .55f, s[P2] * 1.6f - V - (nz - .5f) * .10f), d = s[P1] * 1.25f - .08f - (V - .16f) - .32f * fabsf(U - .775f) + (nz - .5f) * .07f, day = fa > .5f ? ss(-.012f, .075f, d) : ss(0, 1, s[P1] * 1.9f - .55f - .7f * (1 - V)), ind[3]; aizuri(c, ind); am *= 1 - day; for (int i = 0; i < 3; i++) c[i] = mix(c[i], ind[i], am);
+          if (fa > .5f && s[P1] > 0 && s[P1] < 1) { float w1 = expf(-powf((d - .055f) * 13, 2)) * .62f * ss(0, .08f, s[P1]) * ss(1, .82f, s[P1]) * s[P2]; c[0] += (255 - c[0]) * w1; c[1] += (188 - c[1]) * w1 * .8f; c[2] += (120 - c[2]) * w1 * .55f; } }
+        if (k == 7 && s[P2] > 0) { float dx = gu - .583f, dy = (gv - .362f) * ASP, r = hypotf(dx, dy), w1 = (expf(-r * r * 46) * .30f + expf(-r * r * 420) * .22f) * s[P2] * (.88f + .12f * sinf(2 * PI * bt / 4)); float dsk = ss(.0455f, .0435f, r) * ss(.18f, .34f, (c[0] / mix(1, .48f, s[P2]) - .55f * c[2] / mix(1, .80f, s[P2])) / 255) * s[P2]; c[0] += (255 - c[0]) * w1; c[1] += (236 - c[1]) * w1 * .9f; c[2] += (188 - c[2]) * w1 * .7f; c[0] = mix(c[0], 255, dsk * .92f); c[1] = mix(c[1], 243, dsk * .92f); c[2] = mix(c[2], 210, dsk * .92f); }
+        if (k == 8) { // 窓に、ひとつずつ灯がともる
+          night(c, s[P2]); static const float win[6][4] = {{.520f, .612f, .588f, .694f}, {.612f, .698f, .588f, .694f}, {.712f, .784f, .590f, .652f}, {.806f, .906f, .520f, .622f}, {.128f, .235f, .665f, .745f}, {.250f, .338f, .690f, .755f}};
+          for (int i = 0; i < 6; i++) { float b = s[P0] - i * .5f; if (b <= 0) continue; const float *q = win[i]; float on = outx(b / 1.2f) * (.90f + .07f * sinf(t * 7.3f + i * 2) + .05f * sinf(t * 11.7f + i)) * (1 + .5f * expf(-b * 2.2f)) * s[P3], in = ss(q[0] - .002f, q[0] + .002f, gu) * ss(q[1] + .002f, q[1] - .002f, gu) * ss(q[2] - .003f, q[2] + .003f, gv) * ss(q[3] + .003f, q[3] - .003f, gv), l = (c[0] + c[1] + c[2]) / 3;
+            float cxw = (q[0] + q[1]) / 2, cyw = (q[2] + q[3]) / 2, gx = (gu - cxw) / ((q[1] - q[0]) * .5f), w1 = on * in * (.62f + .30f * expf(-gx * gx * 1.6f)) * (.55f + .45f * ss(30, 95, l)); if (w1 > .97f) w1 = .97f; float dx = gu - cxw, dy = (gv - cyw - .02f) * ASP, h1w = on * .30f * expf(-(dx * dx * 150 + dy * dy * 260)) * (1 - in);
+            c[0] += (255 - c[0]) * h1w; c[1] += (190 - c[1]) * h1w * .85f; c[2] += (104 - c[2]) * h1w * .6f; c[0] = mix(c[0], 252, w1); c[1] = mix(c[1], 164 + 30 * expf(-gx * gx), w1); c[2] = mix(c[2], 84 + 44 * expf(-gx * gx), w1); } }
+        if (k == 12 && s[P2] > 0) { float a = s[P2] * (fa > .5f ? .95f : .80f + .62f * ss(.62f, -.05f, gv)) * (1 - .75f * clampf(gl, 0, 1)); float od = p->o && fa > .5f ? g1(p->o, u, v) : 0; night(c, a * (od > .002f && od < s[P0] ? .25f : 1)); }
         if (lt > 0 || k == 3) { float w1; switch (k) {
           case 2: if (fa > .5f) { float d = (u - v * .35f) - (t * .34f - .25f), sh = .6f * vn(u * 3 - t * .45f + v, v * 5, 4) + .4f * vn(u * 9 - t * .7f, v * 14, 6); w1 = expf(-d * d * 22) * .34f * lt; float dk = 1 - .11f * lt * ss(.35f, .85f, sh) * ss(.06f, .3f, v); c[0] *= (1 + w1 * 1.15f) * dk; c[1] *= (1 + w1 * .8f) * dk; c[2] *= (1 + w1 * .55f) * (dk + .03f); } break;
           case 3: { if (s[P1] > 0 && p->q) { // 灯りが落ち、北斎の彩色下絵(黒地)の鳳凰が浮かび上がる。境目は金の火の粉
@@ -184,7 +198,7 @@ static void scene(const float *s, const float *g, int keep, float *out, int hook
             // 八方睨み:羽の目が、拍ごとに順に光る
             static const float ey[9][2] = {{.578f, .347f}, {.097f + .10f, .399f}, {.632f, .485f}, {.796f, .402f}, {.793f, .617f}, {.396f, .607f}, {.293f, .702f}, {.364f, .816f}, {.223f, .876f}}; for (int j = 0; j < 9; j++) { float b = s[P0] - j * .5f; if (b < 0 || b > 3) continue; float dx = u - ey[j][0], dy = (v - ey[j][1]) * ASP, r = sqrtf(dx * dx + dy * dy); float ring = expf(-powf((r - .012f - b * .045f) * 130 / (1 + b), 2)) * expf(-b * 1.5f), core = expf(-r * r * 3800) * expf(-b * 1.1f); w1 = lt * (ring * .55f + core * .60f); c[0] += (255 - c[0]) * w1; c[1] += (226 - c[1]) * w1; c[2] += (150 - c[2]) * w1 * .8f; } } break;
           case 4: if (fa < .5f && gu > .27f && gu < .71f) { float gx = gu * 1500, gy = gv * 1012; int ix = floorf(gx), iy = floorf(gy); float r = h1(ix, iy, 9), fxx = gx - ix - .5f, fyy = gy - iy - .5f, dt = ss(.5f, .12f, sqrtf(fxx * fxx + fyy * fyy)), d = (gu + gv * .5f) - s[P3]; float tw = .5f + .5f * sinf(t * 7 + r * 40); w1 = lt * ((r > .86f ? tw * dt * .72f : 0) * (.16f + 1.2f * expf(-d * d * 30)) + expf(-d * d * 30) * .22f); for (int i = 0; i < 3; i++) c[i] += (244 - c[i]) * w1; } break;
-          case 12: if (fa > .5f) { float od = p->o ? g1(p->o, u, v) : 0; w1 = od > .002f ? clampf(gl + 1.2f * expf(-powf((od - s[P0]) * 14, 2)) * (s[P0] < 1 ? 1 : 0), 0, 1) * ss(s[P0] + .004f, s[P0] - .012f, od) * ss(22, 62, c[0] - c[2]) : 0; c[0] += (255 - c[0]) * w1; c[1] += (240 - c[1]) * w1; c[2] += (214 - c[2]) * w1; w1 = gl * .16f * ss(.1f, .8f, v); for (int i = 0; i < 3; i++) c[i] += (225 - c[i]) * w1; } else { w1 = gl * .22f; for (int i = 0; i < 3; i++) c[i] += (255 - c[i]) * w1; } break; } } }
+          case 12: if (fa > .5f) { float od = p->o ? g1(p->o, u, v) : 0; w1 = od > .002f ? clampf(gl + 1.2f * expf(-powf((od - s[P0]) * 14, 2)) * (s[P0] < 1 ? 1 : 0), 0, 1) * ss(s[P0] + .004f, s[P0] - .012f, od) * ss(22, 62, c[0] - c[2]) : 0; c[0] += (255 - c[0]) * w1; c[1] += (240 - c[1]) * w1; c[2] += (214 - c[2]) * w1; w1 = gl * .34f * ss(.1f, .8f, v); for (int i = 0; i < 3; i++) c[i] += (225 - c[i]) * w1; } else { w1 = gl * .42f; for (int i = 0; i < 3; i++) c[i] += (255 - c[i]) * w1; } break; } } }
       o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; } } }
 
 // ───────── 天気と舞うもの(画面にそのまま重ねる) ─────────
@@ -203,28 +217,41 @@ static void weather(const float *s, const float *g) { int k = s[K]; float gt = g
 #define SY(uu, vv) (((-((uu) - cx) * sr + ((vv) - cy) * ASP * cr) * z / ASP + .5f) * H)
   if (rain > 0) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float *o = O + ((size_t)y * W + x) * 3, xx = x / PX, yy = y / PX; for (int l = 0; l < 4; l++) { float X = xx + yy * g[G_RSL] * (1 + .08f * l), sp = 2600 + l * 900, wdt = 15 + l * 13; int ci = floorf(X / wdt); float r = h1(ci, l, 21), len = 420 + 420 * r + l * 90, Y = yy - gt * sp * (.85f + .3f * r) + r * 9000; int cj = floorf(Y / (len * 1.7f)); if (h1(ci, cj, 31 + l) > .28f + .36f * rain) continue;
           float fx = X - (ci + .25f + .5f * h1(ci, cj, 41)) * wdt, fy = Y / (len * 1.7f) - cj, wd = .70f + .55f * l; float aa = clampf(wd - fabsf(fx) + .5f, 0, 1) * ss(0, .08f, fy) * ss(.60f, .45f, fy) * rain * (.26f + .10f * l); int dk = g[G_RSL] < .25f; for (int i = 0; i < 3; i++) o[i] += ((dk ? 38 + 6 * i : 216 - 8 * i) - o[i]) * aa; } }
-  if (snow > 0) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float *o = O + ((size_t)y * W + x) * 3, xx = x / PX, yy = y / PX; for (int l = 0; l < 6; l++) { float cs = 58 + l * 52, sp = 70 + 74 * l, dz = 1 + (z - 1) * (.4f + .35f * l), X = (xx - SW / 2) / dz + SW / 2 + (cx - .5f) * SW * (.3f + .25f * l) + 34 * sinf(gt * (.7f + .13f * l) + yy * .004f + l) + gt * (30 + 14 * l), Y = (yy - SH / 2) / dz + SH / 2 + (cy - .5f) * SW * (.3f + .25f * l) - gt * sp; int ci = floorf(X / cs), cj = floorf(Y / cs); float r = h1(ci, cj, 51 + l); if (r > .34f + .2f * snow) continue;
+  if (snow > 0) for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float *o = O + ((size_t)y * W + x) * 3, xx = x / PX, yy = y / PX; for (int l = 0; l < 6; l++) { float cs = 58 + l * 52, sp = 70 + 74 * l, dz = 1 + (z - 1) * (.4f + .35f * l), X = (xx - SW / 2) / dz + SW / 2 + (cx - .5f) * SW * (.3f + .25f * l) + 34 * sinf(gt * (.7f + .13f * l) + yy * .004f + l) + gt * (30 + 14 * l) - g[G_SWX] * (.6f + .32f * l), Y = (yy - SH / 2) / dz + SH / 2 + (cy - .5f) * SW * (.3f + .25f * l) - gt * sp; int ci = floorf(X / cs), cj = floorf(Y / cs); float r = h1(ci, cj, 51 + l); if (r > .34f + .2f * snow) continue;
           float rad = (1.6f + 1.9f * l + (l == 5 ? 7 : 0)) * (.7f + .6f * h1(ci, cj, 61 + l)), mx = rad + 2, fx = X - ci * cs - mx - h1(ci, cj, 71 + l) * (cs - 2 * mx), fy = Y - cj * cs - mx - h1(ci, cj, 81 + l) * (cs - 2 * mx); float soft = .8f + (l > 2 ? (l - 2) * 2.2f : 0) + (l == 5 ? 6 : 0), aa = clampf((rad - sqrtf(fx * fx + fy * fy)) / soft + .5f, 0, 1) * snow * (l > 3 ? (l == 5 ? .5f : .72f) : .94f); o[0] += (250 - o[0]) * aa; o[1] += (246 - o[1]) * aa; o[2] += (234 - o[2]) * aa; } }
   if (wind > 0) for (int i = 0; i < 96; i++) { int leaf = i % 3 != 0; float r = h1(i, 1, 1), r2 = h1(i, 2, 1), r3 = h1(i, 3, 1), dp = i % 9 == 0 ? 2.6f + 3.2f * r3 : .8f + .5f * r3, q = r + gt * (.15f + .13f * r2) * (.7f + .3f * dp); int cyc = floorf(q); q -= cyc; float r4 = h1(i, cyc, 4);
       float uu = -.10f + q * 1.25f, vv = .74f - .55f * r4 - .30f * q * (.4f + r3) + .045f * sinf(gt * 3.1f + i * 1.7f); float a = (h1(i, cyc, 12) < wind * 1.15f - .05f ? 1 : 0) * clampf(wind * 5, 0, 1) * ss(0, .04f, q) * ss(1, .97f, q); float X = (uu - .5f) * (1 + .25f * dp) + .5f, Y = (vv - .5f) * (1 + .15f * dp) + .5f; paper(X * W, Y * H, (leaf ? 6 + 4 * r2 : 25 + 18 * r2) * z * dp * PX, gt * (1.5f + 2 * r) + i, gt * (3 + 3 * r2) + i * 2, a, leaf, dp > 2 ? dp * 1.2f * PX : 0); }
   if (gold > 0) for (int i = 0; i < 260; i++) { float r = h1(i, 1, 14), r2 = h1(i, 2, 14), r3 = h1(i, 3, 14), dp = r3 * r3 * r3 * 3.6f + .5f, q = r + gt * (.045f + .05f * r2) * (.6f + .5f * dp); int cyc = floorf(q); q -= cyc; float uu = h1(i, cyc, 15) + .05f * sinf(gt * 1.1f + i), vv = 1.12f - 1.24f * q; float a = gold * ss(0, .1f, q) * ss(1, .85f, q); float X = (uu - cx) * (1 + .4f * dp * z) + .5f; paper(X * W, vv * H, (3.6f + 3.4f * r2) * dp * PX * 1.35f, gt * (.8f + r) + i, gt * (1.6f + 2.6f * r2) + i, a * (dp > 2 ? .6f : .95f), 2, dp > 1.8f ? dp * 2.6f * PX : 0); }
   if (k == 5) for (int h = 0; h < 2; h++) { // 筆を下ろした時の墨の粒と、波が輪からあふれる時のしぶき
-    float T1 = s[T] - (h ? 10.0f : 4.95f) * BEAT / 60; if (T1 < 0 || T1 > 1.5f) continue; for (int i = 0; i < 260; i++) { float r = h1(i, h, 101), r2 = h1(i, h, 102), r3 = h1(i, h, 103), an = h ? -PI * (.05f + .95f * r) : -PI * (.15f + .6f * r) - .2f, sp = (h ? .16f : .10f) + .42f * r2 * r2, uu, vv; if (h) { uu = .5f + .22f * cosf(an); vv = .45f + .22f * sinf(an) / ASP; } else { uu = .455f; vv = .11f; } float q = T1 / (.7f + .8f * r3); if (q >= 1) continue; float o1 = (1 - expf(-T1 * 3)) / 1.6f;
+    float T1 = s[T] - (h ? 10.0f : 4.95f) * BEAT / 60; if (T1 < 0 || T1 > (h ? 1.5f : .8f)) continue; for (int i = 0; i < (h ? 260 : 80); i++) { float r = h1(i, h, 101), r2 = h1(i, h, 102), r3 = h1(i, h, 103), an = h ? -PI * (.05f + .95f * r) : -PI * (.06f + .52f * r), sp = (h ? .16f : .05f) + (h ? .42f : .26f) * r2 * r2, uu, vv; if (h) { uu = .5f + .22f * cosf(an); vv = .45f + .22f * sinf(an) / ASP; } else { uu = .455f; vv = .11f; } float q = T1 / (h ? .7f + .8f * r3 : .30f + .45f * r3); if (q >= 1) continue; float o1 = (1 - expf(-T1 * 3)) / 1.6f;
       uu += cosf(an) * sp * o1; vv += (sinf(an) * sp * o1 + .13f * T1 * T1) / ASP; float rad = (1.4f + 7.5f * r3 * r3 * r3) * 1.5f * PX * ss(1, .6f, q), X = SX(uu, vv), Y = SY(uu, vv); if (h) { dot(X, Y, rad + 1.8f * PX, 38, 66, 108, .9f, 0); dot(X, Y, rad, 253, 250, 240, 1, 0); } else dot(X, Y, rad, 30, 29, 30, .92f, 0); } }
   if (spray > 0) for (int i = 0; i < 900; i++) { float r = h1(i, 5, 2), r2 = h1(i, 6, 2), r3 = h1(i, 7, 2), life = 1.35f + r3 * 1.5f, q = gt / life + r; int cyc = floorf(q); q -= cyc; float a0 = h1(i, cyc, 8), a1 = h1(i, cyc, 9), T1 = q * life; if (h1(i, cyc, 10) > clampf(spray, 0, 1)) continue; float pw = 1 + .7f * (spray > 1 ? spray - 1 : 0);
       float ph = a0, su = .27f + .33f * ph, sv = .12f + .30f * ph * ph + .05f * a1; float vx = (.05f + .10f * a1) * pw, vy = (-.13f - .16f * r2) * pw; float dp = 1 + (i % 7 == 0 ? 1.4f * T1 * r2 : 0); float uu = su + vx * T1, vv = sv + (vy * T1 + .15f * T1 * T1) * 1.2f; uu = .45f + (uu - .45f) * dp; vv = .4f + (vv - .4f) * dp; float a = clampf(spray * 3, 0, 1), rad = (1.8f + 6.5f * r2 * r2 * r2) * z * 1.25f * (dp > 1.7f ? 2.9f : dp * dp) * PX * ss(0, .10f, q) * ss(1, .70f, q); if (rad < .4f * PX) continue;
       float X = SX(uu, vv), Y = SY(uu, vv), so = dp > 2.2f ? (dp - 2.2f) * 3 * PX : 0; if (rad > 2.4f * PX) dot(X, Y, rad + 1.8f * PX, 38, 66, 108, a * .9f, 0); dot(X, Y, rad, 253, 250, 240, a, 0); } }
+
+// まぶた:黒い画面が、目の形にひらく(1=閉じている)
+static void lid(float a) { if (a <= 0) return; float O1 = 1 - a; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { float px = (x + .5f) / W - .5f, py = ((y + .5f) / H - .5f) * ASP + .03f * (px * a), lim = O1 * (.40f - (1 - O1) * .95f * px * px) + .0022f * sinf(px * 90) * O1 * a, k = a >= 1 ? 1 : ss(-.004f - .02f * O1, .004f, fabsf(py) - lim); float *o = O + ((size_t)y * W + x) * 3; if (k > 0) { o[0] = mix(o[0], 6, k); o[1] = mix(o[1], 5, k); o[2] = mix(o[2], 8, k); } } }
+// 大きな懐紙が、画面いっぱいに吹き抜ける
+static void sheet(float p, float gt) { if (p <= 0 || p >= 1) return; float lead = -.25f + 3.1f * p, L = 1.62f; for (int y = 0; y < H; y++) { float v = (y + .5f) / H, e1 = .10f * sinf(v * 3.1f + p * 5) + .035f * sinf(v * 9 - p * 14), e2 = .13f * sinf(v * 2.4f + 1.5f + p * 4) + .03f * sinf(v * 11 + p * 9); for (int x = 0; x < W; x++) { float u = (x + .5f) / W, a = lead + e1 - .16f * (v - .5f) - u, b = u - (lead - L + e2 - .16f * (v - .5f)); float *o = O + ((size_t)y * W + x) * 3, in = ss(-.020f, .020f, a) * ss(-.030f, .030f, b);
+      float sd = .55f * (1 - in) * (expf(-fmaxf(-a, 0) * 9) * (a < .02f) + expf(-fmaxf(-b, 0) * 7) * (b < .03f)); for (int i = 0; i < 3; i++) o[i] *= 1 - clampf(sd, 0, .6f); if (in <= 0) continue; float X = u - lead, f = .5f + .5f * sinf(X * 7.5f + v * 2.6f + 1.4f * sinf(v * 2.1f + p * 6)), f2 = .5f + .5f * sinf(X * 17 - v * 4 + p * 8), w = .80f + .15f * f + .05f * f2 - .16f * expf(-a * 22) - .20f * expf(-b * 14) + .035f * (vn(X * 36, v * 700, 3) - .5f) + .03f * (vn(X * 60, v * 420, 4) - .5f); o[0] = mix(o[0], 246 * w, in); o[1] = mix(o[1], 232 * w, in); o[2] = mix(o[2], 203 * (w + .012f), in); float ln = .75f * expf(-powf((a - .004f) * 260, 2)) + .75f * expf(-powf((b - .006f) * 200, 2)) + .16f * expf(-powf((f - .97f) * 40, 2)); for (int i = 0; i < 3; i++) o[i] = mix(o[i], 52 + 10 * i, ln); } } }
+// 月に雁:墨の影が、月の前を渡っていく
+static float seg(float x, float y, float x0, float y0, float x1, float y1, float r0, float r1) { float dx = x1 - x0, dy = y1 - y0, t = clampf(((x - x0) * dx + (y - y0) * dy) / (dx * dx + dy * dy + 1e-6f), 0, 1); return hypotf(x - x0 - dx * t, y - y0 - dy * t) - mix(r0, r1, t); }
+static void goose(float cx, float cy, float s, float fl, float a) { int R1 = s * 1.7f + 2; float ws = sinf(fl), we = sinf(fl - .9f); for (int y = cy - R1; y <= cy + R1; y++) for (int x = cx - R1; x <= cx + R1; x++) { float X = (x - cx) / s, Y = (y - cy) / s + .10f * ws; float d = seg(X, Y, .55f, .05f, -.10f, 0, .03f, .115f); d = fminf(d, seg(X, Y, -.10f, 0, -.42f, -.03f, .10f, .042f)); d = fminf(d, seg(X, Y, -.42f, -.03f, -.80f, -.10f, .036f, .046f)); d = fminf(d, seg(X, Y, -.80f, -.10f, -.93f, -.08f, .038f, .008f));
+      for (int j = 0; j < 2; j++) { float q = j ? .72f : 1, bx = j ? -.16f : -.02f, ex = bx + .16f * q, ey = -.42f * ws * q - .06f, tx = ex + .42f * q, ty = ey - .55f * we * q; d = fminf(d, seg(X, Y, bx, -.02f, ex, ey, .10f * q, .085f * q)); d = fminf(d, seg(X, Y, ex, ey, tx, ty, .085f * q, .012f)); }
+      put(x, y, 24, 27, 42, a * clampf(.5f - d * s, 0, 1)); } }
+static void geese(const float *s) { if (s[K] != 7 || s[P3] <= 0 || s[P3] >= 1) return; float cx = s[CX], cy = s[CY], z = s[Z], cr = cosf(s[RL]), sr = sinf(s[RL]); for (int i = 0; i < 9; i++) { int side = i & 1, n = (i + 1) / 2; float q = s[P3], uu = 1.12f - 1.42f * q + n * .052f + .004f * sinf(q * 40 + i), vv = .432f - .20f * q + (side ? -1 : 1) * n * (side ? .026f : .036f) + .004f * sinf(q * 33 + i * 2.1f); goose(SX(uu, vv), SY(uu, vv), (46 - n * 2.f) * z * PX, q * 78 + i * 1.3f, .95f); } }
 
 // ───────── 場面の切り替わり ─────────
 static float *BA, *BB;
 static inline void samp(const float *im, float x, float y, float *o) { x = clampf(x, 0, W - 1.01f); y = clampf(y, 0, H - 1.01f); int xi = x, yi = y; float fx = x - xi, fy = y - yi; const float *q = im + ((size_t)yi * W + xi) * 3; for (int c = 0; c < 3; c++) o[c] = (q[c] * (1 - fx) + q[3 + c] * fx) * (1 - fy) + (q[W * 3 + c] * (1 - fx) + q[W * 3 + 3 + c] * fx) * fy; }
 #define EACH for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
 // 1 筆の一閃:墨をふくんだ太い筆が3度走り、墨の下から次の絵があらわれる
-static void fx_brush(float n) { static const float cyy[3] = {.17f, .50f, .83f}; EACH { float *o = O + ((size_t)y * W + x) * 3, a[3], b[3], u = (x + .5f) / W, v = (y + .5f) / H, rev = 0, ink = 0; memcpy(a, BA + ((size_t)y * W + x) * 3, 12); memcpy(b, BB + ((size_t)y * W + x) * 3, 12);
-    float fill = ss(3.0f * BEAT, 4.0f * BEAT, n);
-    for (int i = 0; i < 3; i++) { float t0 = i * BEAT, d = n - t0; if (d < 0) continue; float head = 1.35f * outx(d / 24), s = i & 1 ? 1 - u : u, tilt = (i & 1 ? -.05f : .05f) * (u - .5f), r = (v - cyy[i] - tilt - .012f * sinf(u * 5 + i * 2)) / .215f, al = brush(s * .86f + .02f, r, head, .30f - .1f * i, 20 + i * 9);
-      if (d > 20) al = fmaxf(al, brush(s * .86f + .02f, r, 2, 9, 20 + i * 9) * ss(0, .5f, (d - 20) / 40 - .5f * vn(u * 9, v * 40, 3))); if (al <= 0) continue; float wet = ss(6, 40, d - 24 * s * .7f - 14 * vn(u * 7, v * 5, 41)); rev = rev + (1 - rev) * al; ink = ink * (1 - al) + (1 - wet) * al; }
-    rev = fmaxf(rev, fill); ink *= 1 - fill; for (int i = 0; i < 3; i++) o[i] = mix(a[i], mix(b[i], (float[]){24, 22, 27}[i], ink), rev); } }
+static void fx_brush(float n) { static const float cyy[3] = {.165f, .50f, .835f}; EACH { float *o = O + ((size_t)y * W + x) * 3, a[3], b[3], u = (x + .5f) / W, v = (y + .5f) / H, rev = 0, ink = 0, edge = 0; memcpy(a, BA + ((size_t)y * W + x) * 3, 12); memcpy(b, BB + ((size_t)y * W + x) * 3, 12);
+    float fill = ss(3.05f * BEAT, 3.6f * BEAT, n);
+    for (int i = 0; i < 3; i++) { float d = n - i * BEAT; if (d < 0) continue; float s = i & 1 ? 1 - u : u, tilt = (i & 1 ? -.05f : .05f) * (u - .5f), r = (v - cyy[i] - tilt - .012f * sinf(u * 5 + i * 2)) / .226f, st = s * .86f + .02f;
+      float al = brush(st, r, 1.30f * (1 - powf(1 - clampf(d / 21, 0, 1), 2.3f)), .55f - .1f * i, 20 + i * 9), tl = brush(st, r * .93f, 1.30f * (1 - powf(1 - clampf((d - 11) / 24, 0, 1), 2.0f)) * (d > 11), 1.01f, 61 + i * 7);  // al=墨が乗った所 tl=墨が抜けて、次の絵が出た所
+      if (d > 16) al = fmaxf(al, brush(st, r, 2, 1.01f, 20 + i * 9) * ss(0, .4f, (d - 16) / 22 - .5f * vn(u * 9, v * 40, 3))); if (al <= 0) continue; al = clampf(al * 1.12f, 0, 1); rev += (1 - rev) * al; ink = ink * (1 - al) + (1 - clampf(tl * 1.12f, 0, 1)) * al; }
+    rev = fmaxf(rev, fill); ink *= 1 - fill; float sh = .93f + .14f * vn(u * 3, v * 260, 77); for (int i = 0; i < 3; i++) o[i] = mix(a[i], mix(b[i], ((float[]){27, 25, 30})[i] * sh, ink), rev); } }
 // 3 木戸:拍子木で少しだけ開き、二つ目で左右へすべる
 static void fx_gate(float n) { float op = .020f * outx(n / 10) + .60f * powf(ss(.98f * BEAT, 2.9f * BEAT, n), 1.35f), lt = ss(0, 2.4f * BEAT, n); EACH { float *o = O + ((size_t)y * W + x) * 3, b[3], u = (x + .5f) / W - .5f, sd = u < 0 ? -1 : 1, d = fabsf(u) - op, fw = .0115f;  // d<0 開いた所
     memcpy(b, BB + ((size_t)y * W + x) * 3, 12); float sh = 1 - .55f * ss(.10f, 0, -d) * (1 - .6f * lt), gl = (1 - lt) * .55f; for (int i = 0; i < 3; i++) b[i] = mix(b[i], (float[]){255, 224, 176}[i], gl) * sh; if (d < 0) { memcpy(o, b, 12); continue; }
@@ -247,7 +274,7 @@ static inline void hit(const Pose *p, float px, float py, float h, float sc, flo
   float q[3] = {d[0] * t - o[0], d[1] * t - o[1], d[2] * t - o[2]}; *u = .5f + (q[0] * p->ex[0] + q[1] * p->ex[1] + q[2] * p->ex[2]) / sc; *v = .5f + (q[0] * p->ey[0] + q[1] * p->ey[1] + q[2] * p->ey[2]) / sc / ASP; }
 static void loadw(int k) { if (WTk == k) return; free(WT); char s[600]; sprintf(s, "%s/%02d_w.u8", dir, k); WT = slurp(s, (size_t)SW * SH * NC, 1); WTk = k; }
 static void fx_print(float n, int k, const float *sb) { need(k, 5); loadw(k); Plate *p = &P[k]; for (int i = 0; i < 256; i++) LG[i] = -logf((i + 1.f) / 256.f); float LP[3]; for (int i = 0; i < 3; i++) LP[i] = -logf((PAPER[i] + 1) / 256);
-  float b = n / BEAT, tl = ss(0, 2.2f, b) * (1 - ss(7.4f, 9.8f, b)), dolly = ss(0, 2.2f, b) * (1 - ss(7.2f, 9.8f, b)), jolt = 0, sq[NC], ht[NC], on[NC]; static const float hb[NC] = {0, 2, 3, 4, 5, 6, 7};
+  float b = n / BEAT, tl = ss(0, 2.2f, b) * (1 - ss(7.4f, 9.8f, b)), dolly = ss(0, 2.2f, b) * (1 - ss(7.2f, 9.8f, b)), jolt = 0, sq[NC] = {0}, ht[NC] = {0}, on[NC] = {0}; static const float hb[NC] = {0, 2, 3, 4, 5, 6, 7};
   for (int i = 1; i < NC; i++) { float d = b - hb[i], f = (d + .75f) / .75f; ht[i] = d >= 0 ? 0 : (1.05f * (1 - inx(f)) + .0f); on[i] = ss(-1.05f, -.70f, d) ; sq[i] = d >= 0 ? .22f * expf(-d * 5) : 0; if (d >= 0) jolt += spring(d, 2.6f, 5.5f) * (.6f + .1f * i); if (d < -.75f) ht[i] = 1.05f + .20f * (-.75f - d) + .0f; }
   Pose ps = pose(-.66f * tl + .030f * jolt, .34f * tl * (1 - .55f * ss(2, 8, b)), -.16f * tl * (1 - .8f * ss(2, 8, b)), .0f, -.015f * tl + .010f * jolt, .40f * dolly + .02f * jolt);
   float bg = dolly; float blow = ss(0, 2, b);
@@ -281,7 +308,7 @@ int main(int c, char **v) { FILE *f = fopen(v[1], "rb"); int hd[2]; if (!f || fr
   int stp = c > 5 ? atoi(v[5]) : 1;
   for (int r = from; r <= to; r += stp) { const float *g = ROW(r), *a = g, *b = g + SC_N; ROWG = g; int fx = g[G_FX]; float n = g[G_N];
     if (fx == 5) { need(1, 1); need(12, 1); Q12 = &P[12]; } 
-    if (!fx) { scene(a, g, a[K], O, 0); weather(a, g); if (g[G_BLUR] > 0) camblur(r, 0); }
+    if (!fx) { scene(a, g, a[K], O, 0); geese(a); weather(a, g); sheet(g[G_SHEET], g[G_GT]); if (g[G_BLUR] > 0) camblur(r, 0); lid(g[G_LID]); }
     else if (fx == 5) { scene(b, g, 12, O, 1); weather(b, g); }
     else { float *t = O; if (fx == 2) { if (n < 2.1f * BEAT) { O = BA; scene(a, g, a[K], O, 0); BA = O; } if (n > 9.6f * BEAT) { O = BB; scene(b, g, b[K], O, 0); weather(b, g); BB = O; } O = t; fx_print(n, b[K], b); }
       else { O = BA; scene(a, g, b[K], O, 0); if (a[K] != 4) weather(a, g); BA = O; O = BB; scene(b, g, a[K], O, 0); if (b[K] == 1) weather(b, g); BB = O; O = t; if (fx == 1) fx_brush(n); if (fx == 3) fx_gate(n); if (fx == 4) fx_slash(n); } }

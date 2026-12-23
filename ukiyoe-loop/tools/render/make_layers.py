@@ -259,6 +259,9 @@ def grow_box(m, q, ry=11, rx=22):
     return False
 
 
+SOFT = {}
+
+
 def layer(k):
     """(手前の型, 奥の絵, いちばん手前の型 か None)"""
     a = plate(k)
@@ -341,8 +344,32 @@ def layer(k):
         f &= ~poly([(.66, 0), (.72, 0), (.72, .26), (.66, .26)])
         f |= poly([(0.5234, 0.2301), (0.5568, 0.2185), (0.5846, 0.2202), (0.6036, 0.2384), (0.6147, 0.2682), (0.6192, 0.3046), (0.6158, 0.3411), (0.6114, 0.3775), (0.5969, 0.404), (0.5345, 0.404)])      # 頭は地の色に近いので、輪郭をなぞって足す
         f = np.asarray(im(f).filter(ImageFilter.GaussianBlur(5))) > 138      # 輪郭をなめらかに
-        hole = grow(f, 8)
-        return f, pushpull(a, hole) + grain(a, hole, .6), None
+        # 地:古い紙の四角い跡をならして、一枚の和紙にする。題字は、円相に重ならない右へ移す
+        txt = poly([(.655, .0), (.725, .0), (.725, .275), (.655, .275)])
+        A = a.astype(np.float32)
+        ink = txt & (A.mean(-1) < blur(pushpull(a, grow(f, 8) | txt).mean(-1), 6) - 16)
+        hole = grow(f, 30) | grow(ink, 4)
+        flat = pushpull(a, hole)
+        low = blur(flat, 60)
+        tone = np.median(A[int(.05 * H):int(.25 * H), int(.05 * W):int(.2 * W)].reshape(-1, 3), 0)
+        fine = np.where(hole[..., None], 0, A - low)
+        x0 = int(.05 * W)                                             # 和紙の目は、無地の左の余白から借りる
+        t = (A - low)[:int(.60 * H), x0:x0 + int(.17 * W)]
+        t = np.concatenate([t, t[:, ::-1]], 1)
+        t = np.concatenate([t, t[::-1]], 0)
+        tex = np.tile(t, (H // t.shape[0] + 1, W // t.shape[1] + 1, 1))[:H, :W]
+        b = tone + tex
+        sh = int(.128 * W)                                            # 題字
+        al = np.clip((flat.mean(-1) - A.mean(-1) - 10) / 60, 0, 1) * np.asarray(im(grow(ink, 3)).filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255
+        al2 = np.zeros_like(al)
+        al2[:, sh:] = al[:, :-sh]
+        b = b + (np.array([44, 42, 38], np.float32) - b) * al2[..., None]
+        # 左の袖は、紙の端で切れているので、かすれ筆で消えるようにする
+        rng = np.random.default_rng(5)
+        nz = np.asarray(Image.fromarray(rng.random((230, 9)).astype(np.float32)).resize((W, H), Image.BICUBIC))
+        u = np.arange(W)[None] / W
+        SOFT[5] = np.clip((u - .283 - .034 * nz) / .022, 0, 1)
+        return f, b, None
     if k == 6:
         gr = poly([(0, .455), (.6, .455), (.7, .465), (1, .465), (1, 1), (0, 1)])
         tr = poly([(.27, 0), (.62, 0), (.62, .26), (.5, .27), (.43, .2), (.44, .3), (.36, .5), (.34, .6), (.24, .6), (.27, .3)])
@@ -475,7 +502,7 @@ def inks(k, n=7):
 def main():
     for k in [int(v) for v in sys.argv[1:]] or [1, 2, 4, 5, 6, 7, 9, 12]:
         f, b, near = layer(k)
-        (D / f"{k:02d}_f.gray").write_bytes(soften(f).tobytes())
+        (D / f"{k:02d}_f.gray").write_bytes((soften(f) * SOFT.get(k, 1)).astype(np.uint8).tobytes())
         (D / f"{k:02d}_b.rgb").write_bytes(np.clip(b, 0, 255).astype(np.uint8).tobytes())
         if near is not None:
             (D / f"{k:02d}_n.gray").write_bytes(soften(near).tobytes())

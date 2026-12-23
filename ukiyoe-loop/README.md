@@ -75,7 +75,7 @@ Topaz は長さに関係なく1回 176 クレジットかかる。1区間だけ�
 (`SOURCES.md` の画像)。どれも GitHub にはないが、`SOURCES.md` と `segments/*.json` をもとに取り寄せ直せる。
 ```
 mkdir -p work/bin
-C="gcc -O3 -march=native -ffast-math -w"
+C="gcc -O3 -march=native -ffast-math -w -ftrivial-auto-var-init=zero"
 $C -o work/inbetween tools/render/inbetween.c -lm
 $C -DDIV=1 -o work/bin/stage1 tools/render/stage.c -lm       # 本番
 $C -DDIV=3 -o work/bin/stage3 tools/render/stage.c -lm       # 下見(3分の1の大きさ)
